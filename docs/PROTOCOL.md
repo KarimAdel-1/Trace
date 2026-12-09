@@ -200,17 +200,17 @@ Kinds and their extra fields:
 | kind | extra fields |
 |---|---|
 | `run_start` | `scenario`, `target` (HELLO info object), `contracts` [ids] |
-| `component` | `comp`, `pid`, `state`: `spawned`/`exited`/`stubbed`, `exit_status`? , `priority`? |
+| `component` | `comp`, `pid`, `state`: `spawned`/`exited`/`stubbed`, `priority`?, `exit_status`?, `signal`? (terminating signal, exited only) |
 | `msg` | `service`, `msg_id` (or `"?"`), `type`, `size`, `src` {comp,pid,tid,prio}, `dst` {comp,pid}, `payload_hex` (≤ 256 bytes), `decoded` {field: value} , `corr` (integer pairing msg↔reply) |
-| `reply` | `service`, `msg_id` (reply id), `type`, `size`, `corr`, `latency_ns`, `status` (MsgReply status / errno), `payload_hex`, `decoded`, `src`, `dst` |
+| `reply` | `service`, `msg_id` (reply id), `type`, `size`, `corr`, `latency_ns` (integer, or `null` when the request was not observed), `status` (MsgReply status / errno), `payload_hex`, `decoded`, `src`, `dst`. A reply travels server to client: `src` is the server (`tid`/`prio` = -1), `dst` is the client of the paired `msg` |
 | `pulse` | `service`, `pulse_id`, `code`, `value`, `src`, `interval_ns`? |
-| `violation` | `rule`, `severity` (`error`/`warning`), `service`, `msg_id`, `field`?, `expected` (string), `observed` (string), `message` (one human sentence), `evidence` [seq,...] (events that prove it) |
-| `fault` | `fault_kind`, `service`, `msg_id`, `value`, `corr`? |
+| `violation` | `rule`, `severity` (`error`/`warning`), `service`, `msg_id`, `field`?, `expected` (string), `observed` (string), `message` (one human sentence), `evidence` [seq,...] (events that prove it), `corr`? (present when non-zero) |
+| `fault` | `fault_kind`, `service`, `msg_id`, `value` (integral values are JSON integers), `corr`?, `field`? |
 | `stub_reply` | `service`, `msg_id`, `corr`, `payload_hex` |
 | `mark` | `label` |
 | `trace` | `state`: `started`/`stopped`, `path`, `nbytes`? |
 | `log` | `level`, `text` |
-| `run_end` | `reason` (`duration`/`stopped`/`error`), `stats` {msgs,replies,pulses,violations,max_latency_ns:{msg_id:n}} |
+| `run_end` | `reason` (`duration`/`stopped`/`error`), `stats` {msgs,replies,pulses,violations,violations_error,violations_warning,max_latency_ns:{msg_id:n},records_lost} (keys in this order; the simulator reports records_lost 0) |
 
 Violation rule ids (closed set): `size`, `unknown_type`, `field.eq`, `field.range`, `field.oneof`,
 `field.monotonic`, `reply.type`, `reply.size`, `reply.field`, `timing.reply_within`, `timing.no_reply`,
