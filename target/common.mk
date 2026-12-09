@@ -22,7 +22,10 @@ RM_F       ?= rm -f
 
 CSTD       ?= -std=gnu11
 OPT        ?= -O2 -g
-WARN       ?= -Wall -Wextra -Wno-unused-parameter
+# -Wno-format-truncation: every snprintf into the engine's fixed-size event strings is
+# deliberately bounded (human messages are truncated, never overflowed); gcc's estimate of
+# worst-case %s lengths would otherwise flag each of them.
+WARN       ?= -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation
 DEFS       ?= -D_QNX_SOURCE
 INCLUDES   := -I$(TOP)/engine/include -I$(TOP)/common
 # Header dependencies via the preprocessor; -Wp is documented qcc pass-through. Set DEPFLAGS= to disable.

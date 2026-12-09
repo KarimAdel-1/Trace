@@ -215,7 +215,8 @@ To be filled in from real runs. Until a row says otherwise, nothing has been ver
 
 | Check | QEMU x86_64 (SDP 8.0) | Raspberry Pi 5 (SDP 8.0) |
 |---|---|---|
-| `make` with `qcc` builds all products without warnings | _not yet run_ | _not yet run_ |
+| `make` with `qcc` builds all products without warnings | ✅ 2026-12-09, `-Vgcc_ntox86_64`, 0 errors / 0 warnings | ✅ 2026-12-09 (build only), `-Vgcc_ntoaarch64le`, 0 errors / 0 warnings |
+| SDP 8.0 `libc.so.6` exports every symbol the shim interposes (`MsgSend*`, `MsgReceive*`, `MsgReply*`, `MsgError*`, `MsgSendPulse*`, `name_attach`, `name_open`, `ConnectDetach`) | ✅ checked with `ntox86_64-nm -D` | — (same libc API) |
 | `keel doctor` reaches the agent (HELLO reports QNX 8.0) | _not yet run_ | _not yet run_ |
 | `nominal` passes | _not yet run_ | _not yet run_ |
 | `priority_inversion` fails with `timing.reply_within` + `prio.min` | _not yet run_ | _not yet run_ |

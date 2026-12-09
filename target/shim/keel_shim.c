@@ -1171,7 +1171,7 @@ KEEL_EXPORT int SHIM_NAME(close)(int fd)
     int_fn fn = REAL_FN(int_fn, close);
     /* name_open() returns side-channel coids (_NTO_SIDE_CHANNEL and up); an ordinary file
      * descriptor can never be one we track, so the hot path does no table work at all. */
-    if (fd >= _NTO_SIDE_CHANNEL)
+    if (fd >= (int)_NTO_SIDE_CHANNEL)
         conn_remove(fd);
     if (fn == NULL) {
         errno = ENOSYS;

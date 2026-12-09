@@ -128,8 +128,9 @@ static inline void keel_ring_init(keel_ring *r, int32_t pid, const char *comp)
     r->slot_size = (uint32_t)sizeof(keel_ring_slot);
     r->pid = pid;
     if (comp != NULL) {
-        strncpy(r->comp, comp, sizeof r->comp - 1);
-        r->comp[sizeof r->comp - 1] = '\0';
+        size_t n = strnlen(comp, sizeof r->comp - 1);
+        memcpy(r->comp, comp, n);
+        r->comp[n] = '\0';
     }
     for (i = 0; i < KEEL_RING_SLOTS; i++)
         __atomic_store_n(&r->slots[i].seq, (uint64_t)i, __ATOMIC_RELAXED);

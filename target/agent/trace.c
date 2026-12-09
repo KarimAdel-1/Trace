@@ -92,7 +92,11 @@ int trace_start(const char *run_id, uint32_t duration_ms, char *path, size_t pat
         return -1;
     }
     unlink(path);
-    snprintf(logpath, sizeof logpath, "%s/%s.tracelogger.log", g_agent.trace_dir, run_id);
+    if ((size_t)snprintf(logpath, sizeof logpath, "%s/%s.tracelogger.log", g_agent.trace_dir,
+                         run_id) >= sizeof logpath) {
+        snprintf(err, errlen, "trace log path too long");
+        return -1;
+    }
     /* A safety bound: run length plus a margin. Normally we stop it with SIGINT. */
     snprintf(secs, sizeof secs, "%u", (unsigned)(duration_ms / 1000u + 3u));
 

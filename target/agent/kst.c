@@ -205,7 +205,7 @@ static int parse_line(kst_ctx *c, kst_scenario *s, char **t, int n, int *ended)
         if (strcmp(t[2], "-") == 0) {
             l->priority = -1;
         } else {
-            uint32_t p;
+            uint32_t p = 0;
             if (parse_u32(c, t[2], &p, "priority") != 0)
                 return -1;
             if (p < 1 || p > 255)
