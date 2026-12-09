@@ -57,7 +57,11 @@ typedef struct {
 typedef struct {
     int      seen;
     uint64_t last_t, last_seq, missing_seq;
+    int32_t  last_pid;                      /* sender of the most recent pulse */
+    int      sender_gone;                   /* that sender has exited: no pulse.missing */
 } kpulse_state;
+
+#define KEEL_GONE_MAX 32                    /* exited senders remembered (oldest overwritten) */
 
 typedef struct {
     int      state;
@@ -78,12 +82,25 @@ struct keel_checker {
     kmono        *mono;                     /* per global field index */
     int64_t      *max_lat;                  /* per global message index, -1 none */
     kpulse_state *pst;                      /* per global pulse index */
+    int32_t       gone[KEEL_GONE_MAX];      /* pids reported by keel_checker_sender_exited */
+    size_t        ngone;
     kproto        proto[KCT_MAX_SERVICES];
 
     keel_checker_stats stats;
     keel_event    ev;                       /* base event being emitted */
     keel_event    vev;                      /* violation being emitted */
 };
+
+/* ---------------------------------------------------------------- exited senders */
+
+static int pid_gone(const keel_checker *k, int32_t pid)
+{
+    size_t i, n = k->ngone < KEEL_GONE_MAX ? k->ngone : KEEL_GONE_MAX;
+    for (i = 0; i < n; i++)
+        if (k->gone[i] == pid)
+            return 1;
+    return 0;
+}
 
 /* ---------------------------------------------------------------- pending table */
 
@@ -879,6 +896,8 @@ static void observe_pulse(keel_checker *k, const keel_observation *o)
     st->last_t = o->t_ns;
     st->last_seq = e->seq;
     st->missing_seq = 0;
+    st->last_pid = o->src.pid;
+    st->sender_gone = pid_gone(k, o->src.pid);
 }
 
 /* ---------------------------------------------------------------- public API */
@@ -1000,7 +1019,8 @@ static void tick_pulses(keel_checker *k, uint64_t now_ns)
             keel_event *x;
             char a[32], b[32], c[32];
 
-            if (!pu->has_period || !st->seen || st->missing_seq != 0 || now_ns <= st->last_t)
+            if (!pu->has_period || !st->seen || st->missing_seq != 0 || st->sender_gone ||
+                now_ns <= st->last_t)
                 continue;
             limit = (pu->period_us + pu->jitter_us) * 1000u;
             if (now_ns - st->last_t <= limit)
@@ -1028,6 +1048,19 @@ void keel_checker_tick(keel_checker *k, uint64_t now_ns)
         return;
     tick_no_reply(k, now_ns);
     tick_pulses(k, now_ns);
+}
+
+void keel_checker_sender_exited(keel_checker *k, int32_t pid)
+{
+    size_t i, np;
+    if (k == NULL || k->c == NULL || pid <= 0)
+        return;
+    if (!pid_gone(k, pid))
+        k->gone[k->ngone++ % KEEL_GONE_MAX] = pid;
+    np = k->c->total_pulses;
+    for (i = 0; i < np; i++)
+        if (k->pst[i].seen && k->pst[i].last_pid == pid)
+            k->pst[i].sender_gone = 1;
 }
 
 void keel_checker_get_stats(const keel_checker *k, keel_checker_stats *out)

@@ -127,11 +127,20 @@ brake_ctrl protocol: `idle --BRAKE_INIT--> armed`, `armed --BRAKE_REQ--> armed`.
 
 Planted, switchable defects (command-line flags) that make the story:
 - `fusion --clamp-bug`: when range_m < 4.0, decel is computed unclamped (≈ 12 m/s²) → `field.range` violation.
-- `fusion -p 10` with `cpu_hog -p 30`: fusion's BRAKE_REQ is sent at priority 10; QNX priority
-  inheritance runs brake_ctrl's receive thread at the sender's priority, so the hog preempts it and
-  BRAKE_ACK arrives after the 5 ms deadline → `timing.reply_within` + `prio.min` violations.
-  Fix: run fusion at priority ≥ 31 (`fusion -p 40`) → regression passes. This is a genuinely
-  QNX-specific real-time story and the centrepiece of the demo.
+- Priority, in three acts (the centrepiece of the demo, and a genuinely QNX-specific real-time
+  story). All three run `radar` (priority 35), `cpu_hog -p 30` and `brake_ctrl -w 2500` (2.5 ms of
+  work per BRAKE_REQ); only fusion's `-p` changes. QNX priority inheritance runs brake_ctrl's
+  receive thread at the sender's priority.
+  1. `priority_inversion`, `fusion -p 10`: brake_ctrl works at 10, the hog preempts it, BRAKE_ACK
+     arrives after the 5 ms deadline → `timing.reply_within` + `prio.min`.
+  2. `priority_overcorrected`, `fusion -p 40`: the brake deadline is met, but brake_ctrl now
+     works at 40, above radar's 35, and starves fusion's radar handler → RADAR_ACK misses 2 ms
+     (`timing.reply_within` on RADAR_FRAME). The original plan took `-p 40` as the fix; running on
+     the real QNX 8.0 kernel showed that it only moves the failure to another interface.
+  3. `priority_fixed`, `fusion -p 32`: above the hog (30), below radar (35) → every deadline met.
+
+  Measured on QNX 8.0 under QEMU x86_64 (see the Target verification table in the README):
+  FAIL, FAIL, PASS, in 4 of 4 runs each.
 - `fusion --skip-init`: sends BRAKE_REQ before BRAKE_INIT → `protocol.order`.
 
 ## 6. Engineering principles

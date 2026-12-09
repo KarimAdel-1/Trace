@@ -9,7 +9,7 @@ submission time; function names are the stable reference.
 pip install -e host                                   # Python 3.10+, PyYAML only
 cd examples/brake-by-wire
 keel run priority_inversion --target sim              # exit 1: timing.reply_within + prio.min, with evidence seqs
-keel run priority_fixed --target sim                  # exit 0: same load, fusion at priority 40
+keel run priority_fixed --target sim                  # exit 0: same load, fusion at priority 32
 keel serve --open                                     # Studio; SIMULATED banner on every simulated run
 ```
 
@@ -26,11 +26,45 @@ sh .github/scripts/target_checks.sh                   # needs zig: QNX sources v
 The same steps run in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), plus a CLI smoke
 test that asserts `priority_inversion` fails and `priority_fixed` passes.
 
+## Optional: the same story on a real QNX 8.0 kernel
+
+Needs QNX SDP 8.0 from the QNX Software Center (free non-commercial license) in
+`C:\Users\<you>\qnx800`, and QEMU (`winget install SoftwareFreedomConservancy.QEMU`). No admin
+rights, no WSL, no SSH. Full steps: [QNX_SETUP.md, section 4](QNX_SETUP.md#4-recommended-keels-boot-image-on-qemu-for-windows).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1    # qcc + mkifs -> target\qemu\out\keel-x86_64.ifs
+powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1 -Headless
+cd examples\brake-by-wire
+keel doctor --target 127.0.0.1:7878                       # keel-agent 0.1.0 on QNX 8.0.0 x86pc
+keel run priority_inversion --target 127.0.0.1:7878       # act 1: exit 1, timing.reply_within + prio.min on BRAKE_REQ
+keel run priority_overcorrected --target 127.0.0.1:7878   # act 2: exit 1, timing.reply_within on RADAR_FRAME only
+keel run priority_fixed --target 127.0.0.1:7878           # act 3: exit 0
+keel show latest                                          # violations by rule, latency percentiles vs deadline
+```
+
+What we observed on 2026-12-09 (QEMU x86_64, 2 vCPUs, software emulation; timings are emulated):
+
+| Scenario | Verdict | Evidence |
+|---|---|---|
+| `nominal` | PASS | 490 `BRAKE_REQ`, 246 `RADAR_FRAME`; worst `BRAKE_ACK` 4.07 ms (limit 5), worst `RADAR_ACK` 0.66 ms (limit 2) |
+| `priority_inversion` | FAIL, 4/4 runs | 4–9 late `BRAKE_ACK`s per run, worst 10.4–12.0 ms; `prio.min` on all ~472 `BRAKE_REQ`s |
+| `priority_overcorrected` | FAIL, 4/4 runs | Brake deadline met; 22–28 `RADAR_ACK`s over 2 ms per run |
+| `priority_fixed` | PASS, 4/4 runs | Worst `BRAKE_ACK` 4.3–4.8 ms |
+| `clamp_bug` | FAIL | 26 `field.range` (decel 12.5 outside [0, 9.81]) |
+| `protocol_skip_init` | FAIL | 293 `protocol.order` |
+| `stubbed_brake` | PASS | The agent's stub served `keel_demo/brake_ctrl` |
+| `fault_injection` | PASS | The injected 7 ms delay was detected |
+
+Traced scenarios also leave a real kernel trace in `.keel\traces\<run_id>.kev` (about 40 MB).
+With the SDP environment loaded, `traceprinter -f <file> | findstr /c:"keel "` shows Keel's marks
+and violations as `USREVENT` strings on the kernel timeline.
+
 ## What is and is not verified
 
-| Verified on the host, in CI | Not verified yet |
-|---|---|
-| Contract/scenario compilers, C engine, simulator/engine parity, verdicts, store, client, runner, server, regressions, report, AI citation validation, Studio build | Any build with `qcc` and any run on QNX 8.0 (QEMU or Raspberry Pi 5). See the [Target verification](../README.md#target-verification) table |
+| Verified on the host, in CI | Verified on QNX 8.0 (QEMU x86_64), 2026-12-09 | Not verified yet |
+|---|---|---|
+| Contract/scenario compilers, C engine, simulator/engine parity, verdicts, store, client, runner, server, regressions, report, AI citation validation, Studio build | `qcc` build for x86_64 and aarch64le (0 errors, 0 warnings); SDP 8.0 `libc.so.6` exports every interposed symbol; boot image; `keel doctor`; every demo scenario with its expected verdict (table above); `.kev` capture with Keel markers, checked with `traceprinter` | Any run on a Raspberry Pi 5 (aarch64le is build-only); opening a `.kev` in the System Profiler GUI; a live AI call (tests use a fake client); hardware (non-emulated) latencies. See the [Target verification](../README.md#target-verification) table |
 
 ---
 
@@ -43,9 +77,9 @@ test that asserts `priority_inversion` fails and `priority_fixed` passes.
 | Faults applied in the sender's shim, claimed atomically | `keel_faults_plan` in `keel_ring.h` (around line 317) | `test_agent.c::test_faults` (delay, corrupt, activation time, counts); simulator scenario `fault_injection` (`test_runs_e2e.py::test_sim_scenarios_tell_the_demo_story`) |
 | Portable, deterministic C99 checker with 16 rules | [`target/engine/src/checker.c`](../target/engine/src/checker.c), API in [`keel_engine.h`](../target/engine/include/keel_engine.h) (`keel_checker_observe`, `keel_checker_tick`) | [`target/engine/tests/test_checker.c`](../target/engine/tests/test_checker.c): one test per rule (`chk_size` ... `chk_transport_error`), 817 checks under `-Werror` and UBSan |
 | Strict contract parser on the target | [`target/engine/src/kct_parse.c`](../target/engine/src/kct_parse.c) | `tests/test_parse.c`; `kct-check` smoke test in `host_test.sh` rejects `bad_field_type.kct` with the exact line |
-| Stub servers for missing components | [`target/agent/stub.c`](../target/agent/stub.c) `stub_main`; [`target/engine/src/stub.c`](../target/engine/src/stub.c) `keel_contracts_build_stub_reply` | `test_stub_json.c`; scenario `stubbed_brake` |
+| Stub servers for missing components | [`target/agent/stub.c`](../target/agent/stub.c) `stub_main`; [`target/engine/src/stub.c`](../target/engine/src/stub.c) `keel_contracts_build_stub_reply` | `test_stub_json.c`; scenario `stubbed_brake` (passes on QNX 8.0) |
 | Deterministic replay of recorded inputs | [`target/agent/replay.c`](../target/agent/replay.c) `replay_main`; offered by [`host/keel/regress.py`](../host/keel/regress.py) `_replay_candidates` | `test_regress_report.py::test_replay_inputs_are_offered_commented_out` |
-| Kernel trace capture and markers | [`target/agent/trace.c`](../target/agent/trace.c) (`tracelogger -w -n 0 -s <s> -f <file>`, `TraceEvent` user string events); host fetch in [`host/keel/runner.py`](../host/keel/runner.py) `execute_run` | `test_client.py::test_fetch_trace_binary_body`; `test_runs_e2e.py::test_runner_stores_events_trace_and_verdict_from_a_real_agent_protocol` |
+| Kernel trace capture and markers | [`target/agent/trace.c`](../target/agent/trace.c) (`tracelogger -w -n 0 -s <s> -f <file>`, `TraceEvent` user string events); host fetch in [`host/keel/runner.py`](../host/keel/runner.py) `execute_run` | `test_client.py::test_fetch_trace_binary_body`; `test_runs_e2e.py::test_runner_stores_events_trace_and_verdict_from_a_real_agent_protocol`; on QNX 8.0, `traceprinter` shows the markers in the fetched `.kev` |
 | Robust agent protocol client | [`host/keel/client.py`](../host/keel/client.py) | `test_client.py`: partial lines, byte-length bodies, events before ack, timeouts, dropped connections, cross-thread stop (18 tests) |
 | Simulator holds the same rules as the engine | [`host/keel/sim/checker.py`](../host/keel/sim/checker.py) | [`test_sim_engine_parity.py`](../host/tests/test_sim_engine_parity.py): builds the C engine with zig and requires identical evidence for every rule; `test_event_shapes.py` |
 | Normative formats | [`docs/PROTOCOL.md`](PROTOCOL.md) | `test_contracts.py::test_kct_rendering_is_exact` (golden KCT from PROTOCOL.md section 2) |
@@ -54,6 +88,7 @@ test that asserts `priority_inversion` fails and `priority_fixed` passes.
 
 | Claim | Where to look | Proof |
 |---|---|---|
+| A real QNX 8.0 target with no admin rights on Windows | [`target/qemu/keel-x86_64.build`](../target/qemu/keel-x86_64.build) (`mkifs`), [`build-image.ps1`](../target/qemu/build-image.ps1), [`run-qemu.ps1`](../target/qemu/run-qemu.ps1) | The section above; README [Target verification](../README.md#target-verification) |
 | Host/target split with a small, frozen boundary | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) section 3; [`keel_engine.h`](../target/engine/include/keel_engine.h) | Same engine sources compiled into the agent ([`target/common.mk`](../target/common.mk)) and the host tests |
 | Precise diagnostics with line numbers | [`host/keel/contracts/compiler.py`](../host/keel/contracts/compiler.py) `compile_yaml` (YAML is composed, not `safe_load`ed, to keep line numbers) | `test_contracts.py::test_errors_are_reported_on_the_right_line`, `test_every_problem_is_reported_in_one_pass`, `test_duplicate_yaml_keys_are_errors` |
 | Live timeline, inspector, raw bytes | [`studio/src/viz/Timeline.tsx`](../studio/src/viz/Timeline.tsx), [`Inspector.tsx`](../studio/src/viz/Inspector.tsx), [`ByteLayout.tsx`](../studio/src/viz/ByteLayout.tsx), [`HexDump.tsx`](../studio/src/viz/HexDump.tsx), virtualised [`EventTable.tsx`](../studio/src/viz/EventTable.tsx) | `keel serve --open`, run `priority_inversion`, click a violation. UI without a server: `?mock=1` (canned data, labelled) |
@@ -65,10 +100,11 @@ test that asserts `priority_inversion` fails and `priority_fixed` passes.
 
 | Claim | Where to look | Proof |
 |---|---|---|
-| Finds a real, QNX-specific integration defect (priority inheritance under load) | [`scenarios/priority_inversion.yaml`](../examples/brake-by-wire/scenarios/priority_inversion.yaml), [`contracts/brake_ctrl.yaml`](../examples/brake-by-wire/contracts/brake_ctrl.yaml) (`min_sender_priority`, `reply_within_us`); demo components in [`target/demo/fusion.c`](../target/demo/fusion.c) (`-p`) and `cpu_hog.c` | `test_runs_e2e.py::test_sim_scenarios_tell_the_demo_story` asserts every scenario's expected outcome |
+| Finds a real, QNX-specific integration defect (priority inheritance under load) | [`scenarios/priority_inversion.yaml`](../examples/brake-by-wire/scenarios/priority_inversion.yaml), [`contracts/brake_ctrl.yaml`](../examples/brake-by-wire/contracts/brake_ctrl.yaml) (`min_sender_priority`, `reply_within_us`); demo components in [`target/demo/fusion.c`](../target/demo/fusion.c) (`-p`) and `cpu_hog.c` | FAIL in 4/4 runs on QNX 8.0 (table above); `test_runs_e2e.py::test_sim_scenarios_tell_the_demo_story` asserts the simulator outcomes |
+| Catches a wrong fix: contracts on every interface show that raising the client's priority moves the failure | [`scenarios/priority_overcorrected.yaml`](../examples/brake-by-wire/scenarios/priority_overcorrected.yaml) (fusion 40) vs [`priority_fixed.yaml`](../examples/brake-by-wire/scenarios/priority_fixed.yaml) (fusion 32); [`contracts/radar_fusion.yaml`](../examples/brake-by-wire/contracts/radar_fusion.yaml) (`reply_within_us: 2000`) | Found on the real QNX 8.0 kernel: FAIL on `RADAR_FRAME` in 4/4 runs, while 32 passes in 4/4 |
 | Integration can start before every component exists | `stubs:` in [`scenarios/stubbed_brake.yaml`](../examples/brake-by-wire/scenarios/stubbed_brake.yaml) | same test |
 | Every failure becomes a regression that fails until fixed | [`host/keel/regress.py`](../host/keel/regress.py) `make_regression`; sample output [`regressions/regress_priority_inversion_017f.yaml`](../examples/brake-by-wire/regressions/regress_priority_inversion_017f.yaml) | `test_regress_report.py::test_regression_round_trip`, `test_deliberately_provoked_violations_are_not_negated`, `test_runs_e2e.py::test_regression_of_a_failing_run_fails_again` |
-| Complements QNX tools instead of replacing them | `.kev` with Keel markers for System Profiler / VS Code Toolkit ([`docs/QNX_SETUP.md`](QNX_SETUP.md) section 9) | Requires a QNX target; see Target verification |
+| Complements QNX tools instead of replacing them | `.kev` with Keel markers for System Profiler / VS Code Toolkit ([`docs/QNX_SETUP.md`](QNX_SETUP.md#10-kernel-trace-and-system-profiler) section 10) | Real `.kev` captured on QNX 8.0 and decoded with `traceprinter`, markers present; not yet opened in the System Profiler GUI |
 | Usable in CI | Exit codes 0 pass / 1 fail / 2 error ([`host/README.md`](../host/README.md)); `KEEL_TARGET` | CI smoke test in `ci.yml` relies on these exit codes |
 
 ## 4. Innovation & AI Creativity

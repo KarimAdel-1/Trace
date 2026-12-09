@@ -182,13 +182,16 @@ def test_yaml_errors_and_non_mapping():
 def test_example_scenarios_compile_against_example_contracts(example_ws):
     names = {s.name for s in example_ws.scenarios()}
     assert {"nominal", "priority_inversion", "priority_fixed", "clamp_bug", "protocol_skip_init",
-            "stubbed_brake", "fault_injection"} <= names
+            "stubbed_brake", "fault_injection", "priority_overcorrected"} <= names
     pi = example_ws.scenario("priority_inversion").result.model
     assert [l["component"] for l in pi["launch"]] == ["brake_ctrl", "fusion", "radar", "cpu_hog"]
     assert pi["launch"][1]["args"] == ["-p", "10"] and pi["launch"][3]["observe"] is False
     assert {"kind": "no_violation", "rule": "timing.reply_within", "message": "BRAKE_REQ", "value": None} in pi["expect"]
     fixed = example_ws.scenario("priority_fixed").result.model
-    assert fixed["launch"][1]["args"] == ["-p", "40"]
+    assert fixed["launch"][1]["args"] == ["-p", "32"]
+    over = example_ws.scenario("priority_overcorrected").result.model
+    assert over["launch"][1]["args"] == ["-p", "40"]
+    assert {"kind": "no_violation", "rule": "timing.reply_within", "message": "RADAR_FRAME", "value": None} in over["expect"]
     stub = example_ws.scenario("stubbed_brake").result.model
     assert stub["stubs"] == ["keel_demo/brake_ctrl"]
     assert "brake_ctrl" not in [l["component"] for l in stub["launch"]]

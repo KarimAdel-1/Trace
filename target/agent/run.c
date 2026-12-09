@@ -6,7 +6,14 @@
  *   drain   (this file) high priority (-P, default 50), wakes every 1 ms on an absolute
  *                       CLOCK_MONOTONIC schedule: drains every ring, orders records by
  *                       timestamp, feeds keel_checker_observe(), runs scheduled marks,
- *                       calls keel_checker_tick(), reaps children, ends the run
+ *                       reaps children, calls keel_checker_tick(), ends the run
+ *
+ * Checker time ends with the run: keel_checker_tick() never advances past the moment the run's
+ * duration elapsed or a STOP/abort was first seen (the "horizon"). Teardown stops the
+ * components after that, and a periodic pulse that ceases because its sender was told to stop
+ * is not a pulse.missing (nor is a reply cut off by teardown a timing.no_reply). Likewise, when
+ * a component exits mid-run, keel_checker_sender_exited() tells the checker not to expect its
+ * periodic pulses any more; the exit itself is reported as a component event.
  *   registry            accepts shim registrations, attaches their rings
  *   stub x N, replay    run at inherited / configured priority, report via the internal ring
  *   output capture      forwards component stdout/stderr as `log` events
@@ -42,7 +49,7 @@
 #define RUN_MAX_HOLDS      3          /* drain periods a REPLY may wait for its length */
 #define RUN_PENDING_STUB   64
 #define RUN_PERIOD_NS      1000000u   /* 1 ms drain/tick period */
-#define RUN_REAP_NS        10000000u
+#define RUN_REAP_NS        2000000u   /* < any contract pulse period + jitter worth checking */
 #define RUN_PAD_MAX        65536
 #define RUN_KILL_GRACE_MS  1000
 
@@ -95,6 +102,7 @@ struct run {
     const char           *end_reason;
     int                   launched;
     int                   ending;
+    uint64_t              horizon_ns;         /* last checker time (run-relative), 0 = open */
     volatile int          finished;
 
     run_proc              procs[RUN_MAX_PROCS];
@@ -208,6 +216,8 @@ void run_component_event(run_t *r, const char *comp, pid_t pid, const char *stat
 {
     jbuf j;
     pthread_mutex_lock(&r->lock);
+    if (strcmp(state, "exited") == 0)
+        keel_checker_sender_exited(r->checker, (int32_t)pid);
     ev_open(r, &j, "component", rel_ns(r, keel_mono_ns()));
     jb_kstr(&j, "comp", comp);
     jb_kint(&j, "pid", (int64_t)pid);
@@ -770,6 +780,13 @@ static void emit_run_end(run_t *r, const char *reason)
 
 /* ------------------------------------------------------------------ drain thread */
 
+/* Checker time for run-relative time `elapsed`: clamped to the horizon once it is set.
+ * Caller holds r->lock. */
+static uint64_t checker_now(const run_t *r, uint64_t elapsed)
+{
+    return r->horizon_ns != 0 && elapsed > r->horizon_ns ? r->horizon_ns : elapsed;
+}
+
 static void teardown(run_t *r, const char *reason)
 {
     uint32_t i, nr;
@@ -787,7 +804,8 @@ static void teardown(run_t *r, const char *reason)
 
     pthread_mutex_lock(&r->lock);
     drain(r, 1);
-    keel_checker_tick(r->checker, rel_ns(r, keel_mono_ns()));
+    /* Final tick at the horizon, not "now": the components were stopped after it. */
+    keel_checker_tick(r->checker, checker_now(r, rel_ns(r, keel_mono_ns())));
     check_overflow(r);
     pthread_mutex_unlock(&r->lock);
 
@@ -837,18 +855,24 @@ static void *drain_main(void *arg)
         elapsed = rel_ns(r, now);
 
         pthread_mutex_lock(&r->lock);
+        /* The run ends at the first of: STOP/abort seen, duration elapsed. Checker time
+         * stops there (see the header comment). */
+        if (r->stop) {
+            reason = r->end_reason != NULL ? r->end_reason : "stopped";
+            r->horizon_ns = elapsed > 0 ? elapsed : 1;
+        } else if (elapsed >= duration_ns) {
+            reason = "duration";
+            r->horizon_ns = duration_ns > 0 ? duration_ns : 1;
+        }
         drain(r, 0);
         run_schedule(r, elapsed);
-        keel_checker_tick(r->checker, elapsed);
-        check_overflow(r);
+        /* Reap before ticking, so a sender that exited is known before its pulse is due. */
         if (now - last_reap >= RUN_REAP_NS) {
             last_reap = now;
             spawn_reap(r, r->kids, r->nkids);
         }
-        if (r->stop)
-            reason = r->end_reason != NULL ? r->end_reason : "stopped";
-        else if (elapsed >= duration_ns)
-            reason = "duration";
+        keel_checker_tick(r->checker, checker_now(r, elapsed));
+        check_overflow(r);
         pthread_mutex_unlock(&r->lock);
     }
 

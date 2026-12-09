@@ -145,6 +145,12 @@ void keel_checker_observe(keel_checker *k, const keel_observation *obs);
  * and pulse.missing for periodic pulses not seen within period+jitter. Call >= every 1 ms. */
 void keel_checker_tick(keel_checker *k, uint64_t now_ns);
 
+/* The process `pid` has exited. A periodic pulse whose most recent sender is that process is
+ * no longer expected: pulse.missing stays quiet for it until a pulse from another process
+ * arrives (a stopped sender is not a missing pulse; its exit is reported by whoever reaped it).
+ * Late-drained pulses from the same pid do not re-arm the check. */
+void keel_checker_sender_exited(keel_checker *k, int32_t pid);
+
 typedef struct {
     uint64_t msgs, replies, pulses, violations_error, violations_warning;
 } keel_checker_stats;

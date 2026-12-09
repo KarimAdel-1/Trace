@@ -32,7 +32,8 @@ and comparing every event.  Summary of the semantics:
 * ``transport.error``  the client's ``MsgSend`` failed (error observation or negative status).
 * ``pulse.period``     (warning) interval between consecutive pulses outside ``period +/- jitter``.
 * ``pulse.missing``    raised by :meth:`Checker.tick` once per gap, when a periodic pulse seen at
-  least once is not seen again within ``period + jitter``.
+  least once is not seen again within ``period + jitter`` -- unless the process that sent it
+  last has exited (:meth:`Checker.sender_exited`): a stopped sender is not a missing pulse.
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ LIST_CAP = 80               # char allowed[80] / from[80] in check_protocol
 ONEOF_SET_CAP = 96          # char set[96] used for oneof sets
 PENDING_MAX = 1024          # KEEL_PENDING_MAX: outstanding sends tracked at once
 NO_REPLY_MIN_GRACE_NS = 100_000_000
+GONE_MAX = 32               # KEEL_GONE_MAX: exited pulse senders remembered
 UINT64_MAX = (1 << 64) - 1
 INT64_MAX = (1 << 63) - 1
 
@@ -123,6 +125,8 @@ class _PulseState:
     last_t: int = 0
     last_seq: int = 0
     missing_seq: int = 0
+    last_pid: int = 0
+    sender_gone: bool = False
 
 
 @dataclass
@@ -268,6 +272,8 @@ class Checker:
         self._mono: dict[tuple[str, str, str], tuple[Number, int]] = {}
         self._max_lat: dict[tuple[str, str], int] = {}
         self._pulse: dict[tuple[str, str], _PulseState] = {}
+        self._gone: list[int] = []                 # exited senders, at most GONE_MAX
+        self._ngone = 0
         self._state: dict[str, str | None] = {s.name: s.initial_state for s in contracts.services}
         self._state_seq: dict[str, int] = {s.name: 0 for s in contracts.services}
         self.stats = CheckerStats()
@@ -289,6 +295,21 @@ class Checker:
         have passed by ``now_ns``.  The agent calls it every millisecond."""
         self._tick_no_reply(now_ns)
         self._tick_pulses(now_ns)
+
+    def sender_exited(self, pid: int) -> None:
+        """``keel_checker_sender_exited``: periodic pulses last sent by ``pid`` are no longer
+        expected, so ``pulse.missing`` stays quiet for them until another process sends one."""
+        if pid <= 0:
+            return
+        if pid not in self._gone:
+            if len(self._gone) < GONE_MAX:
+                self._gone.append(pid)
+            else:
+                self._gone[self._ngone % GONE_MAX] = pid
+            self._ngone += 1
+        for st in self._pulse.values():
+            if st.seen and st.last_pid == pid:
+                st.sender_gone = True
 
     def max_latency(self, service: str, msg_id: str) -> int:
         """``keel_checker_max_latency``: -1 when no reply to that request was seen."""
@@ -604,6 +625,8 @@ class Checker:
         st.last_t = o.t_ns
         st.last_seq = e["seq"]
         st.missing_seq = 0
+        st.last_pid = o.src.pid
+        st.sender_gone = o.src.pid in self._gone
 
     # ---------------------------------------------------------------------------------- ticks
 
@@ -629,7 +652,7 @@ class Checker:
             for pu in svc.pulses:
                 st = self._pulse.get((svc.name, pu.id))
                 if (pu.period_us is None or st is None or not st.seen or st.missing_seq
-                        or now_ns <= st.last_t):
+                        or st.sender_gone or now_ns <= st.last_t):
                     continue
                 jit = pu.jitter_us or 0
                 limit = (pu.period_us + jit) * 1000

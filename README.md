@@ -9,10 +9,13 @@ License: Apache-2.0 &nbsp;·&nbsp; QNX SDP 8.0 &nbsp;·&nbsp; x86_64 and aarch64
 QNX Global Hackathon, category **Developer Tooling & Host Tools**
 
 > **Status, stated plainly:** the host tools, the simulator, Keel Studio and the portable C engine
-> are built and tested on the host, and the CI workflow runs the same checks. The QNX-side programs (agent, shim, demo)
-> have been compiled only against syntax-check stubs, not yet with `qcc`, and **nothing has run on
-> QNX hardware or QEMU yet**. See [Honesty](#honesty-what-is-simulated-and-what-is-verified) and
-> [Target verification](#target-verification).
+> are built and tested on the host, and the CI workflow runs the same checks. The QNX-side programs
+> (agent, shim, demo) build with SDP 8.0 `qcc` for x86_64 and aarch64le with 0 errors and 0
+> warnings, and **every demo scenario has run on a real QNX 8.0 kernel** under QEMU x86_64 (2 vCPU,
+> software emulation, so absolute timings are emulated, not hardware numbers). Not yet done: a run
+> on a Raspberry Pi 5, opening a `.kev` in the System Profiler GUI, and a live AI call. See
+> [Target verification](#target-verification) and
+> [Honesty](#honesty-what-is-simulated-and-what-is-verified).
 
 ---
 
@@ -82,7 +85,7 @@ flowchart LR
    streams evidence events and violations to the host. **The verdict is computed by deterministic
    code. AI never decides an outcome.**
 4. **Keep.** Every event is stored. A failing run becomes a regression scenario in one click,
-   and the kernel trace goes straight into System Profiler.
+   and the kernel trace (`.kev`, with Keel's markers) is fetched for System Profiler.
 
 ## Features
 
@@ -139,41 +142,59 @@ keel check                      # compile every contract and scenario, show diag
 keel show latest                # verdict, violations grouped by rule, latency percentiles
 keel report latest --open       # standalone HTML evidence report
 keel regress latest             # write regressions/regress_priority_inversion_<id>.yaml
-keel run priority_fixed         # the fix: fusion at priority 40, same load, passes
+keel run priority_overcorrected # act 2: fusion at priority 40, the "obvious" fix
+keel run priority_fixed         # act 3: fusion at priority 32, same load, passes
 ```
 
-## The story: priority inheritance meets a 5 ms deadline
+The three priority scenarios are the story below. The outcomes quoted there were measured on
+QNX 8.0; the simulator uses a simplified scheduling model, and its numbers are labelled
+SIMULATED.
+
+## The story: priority inheritance meets a 5 ms deadline, in three acts
 
 The example in [`examples/brake-by-wire`](examples/brake-by-wire) is a fictional brake-by-wire
 system of four QNX processes ([`target/demo`](target/demo)):
 
 | Process | Role |
 |---|---|
-| `radar` | sends `RADAR_FRAME` to fusion at 50 Hz and a `SENSOR_TICK` pulse at 100 Hz |
-| `fusion` | computes a braking command and sends `BRAKE_REQ` to brake_ctrl |
-| `brake_ctrl` | serves `BRAKE_INIT` and `BRAKE_REQ`, about 3 ms of CPU work per request, replies `BRAKE_ACK` |
+| `radar` | priority 35; sends `RADAR_FRAME` to fusion at 50 Hz and a `SENSOR_TICK` pulse at 100 Hz |
+| `fusion` | computes a braking command and sends `BRAKE_REQ` to brake_ctrl; its priority is the `-p` under test |
+| `brake_ctrl` | serves `BRAKE_INIT` and `BRAKE_REQ` with `-w` µs of CPU work per request (2.5 ms in the priority scenarios), replies `BRAKE_ACK` |
 | `cpu_hog` | background load: SCHED_FIFO priority 30, 8 ms bursts every 500 ms |
 
-The [`brake_ctrl` contract](examples/brake-by-wire/contracts/brake_ctrl.yaml) says `BRAKE_REQ`
-must be answered within **5000 µs** and sent at priority **15 or higher**.
+The contracts say `BRAKE_REQ` must be answered within **5000 µs** and sent at priority **15 or
+higher** ([`brake_ctrl.yaml`](examples/brake-by-wire/contracts/brake_ctrl.yaml)), and
+`RADAR_FRAME` must be answered within **2000 µs**
+([`radar_fusion.yaml`](examples/brake-by-wire/contracts/radar_fusion.yaml)). On QNX, a server
+thread that receives a message runs at the **client's** priority (priority inheritance). Each
+component works on its own and passes its unit tests; every defect below exists only in the
+integration. All three acts run the same load. Numbers are from QNX 8.0.0 under QEMU x86_64
+(2 vCPU, software emulation), 4 runs of 5 s each.
 
-In [`priority_inversion`](examples/brake-by-wire/scenarios/priority_inversion.yaml), `fusion`
-runs at priority 10. On QNX, a server thread that receives a message runs at the **client's**
-priority (priority inheritance). So `brake_ctrl` serves the brake request at priority 10, the
-priority-30 hog preempts it, and the reply misses its deadline. Each component works on its own
-and passes its unit tests; the defect only exists in the integration.
+**Act 1, [`priority_inversion`](examples/brake-by-wire/scenarios/priority_inversion.yaml):
+fusion at priority 10. FAIL in 4 of 4 runs.** brake_ctrl serves the brake request at the
+inherited priority 10, the priority-30 hog preempts it, and the reply is late. Keel reports:
 
-Keel reports two violations with evidence:
+- `prio.min` on every `BRAKE_REQ` (about 472 per run): *fusion sent BRAKE_REQ at priority 10;
+  contract requires at least 15*
+- `timing.reply_within`: 4 to 9 late `BRAKE_ACK`s per run, the worst 10.4 to 12.0 ms against a
+  5.00 ms limit
 
-- `prio.min`: *fusion sent BRAKE_REQ at priority 10; contract requires at least 15*
-- `timing.reply_within`: *BRAKE_ACK arrived 8.04 ms after BRAKE_REQ; contract allows 5.00 ms*
-  (simulator numbers)
+**Act 2, [`priority_overcorrected`](examples/brake-by-wire/scenarios/priority_overcorrected.yaml):
+fusion at priority 40, the obvious fix. FAIL in 4 of 4 runs.** The brake deadline is now met.
+But brake_ctrl inherits 40 and does its 2.5 ms of work above radar's 35, which starves fusion's
+radar handler: 22 to 28 `RADAR_ACK`s per run miss their 2 ms deadline. Keel found this on the
+real kernel; the original plan assumed `-p 40` was the fix. The obvious fix moved the failure to
+another interface, and only a contract on every interface shows it.
 
-Then: **Make regression** in Studio, change fusion to `-p 40`, rerun the regression, and it
-passes, because brake_ctrl now inherits priority 40 and the hog can no longer preempt it.
-[`priority_fixed`](examples/brake-by-wire/scenarios/priority_fixed.yaml) is that fix as its own
-scenario. The `.kev` from the same run shows the preemption in System Profiler, with Keel's
-markers on the timeline.
+**Act 3, [`priority_fixed`](examples/brake-by-wire/scenarios/priority_fixed.yaml): fusion at
+priority 32, above the hog (30) and below radar (35). PASS in 4 of 4 runs**, worst `BRAKE_ACK`
+4.3 to 4.8 ms. The hog can no longer preempt brake work, and the radar path still can.
+
+In Studio, act 1 becomes a regression in one click (**Make regression**), which keeps the launch
+set and load and fails while the defect is present. With `trace: true` each run also returns the
+kernel trace (`.kev`), with Keel's marks and violations inserted as user events on the kernel
+timeline.
 
 The other scenarios cover each remaining capability: `nominal`, `clamp_bug` (`field.range`),
 `protocol_skip_init` (`protocol.order`), `stubbed_brake` (agent stands in for brake_ctrl),
@@ -181,18 +202,35 @@ The other scenarios cover each remaining capability: `nominal`, `clamp_bug` (`fi
 
 ## Running on a real QNX 8.0 target
 
-Full walkthrough from zero on Windows, including the QNX license, SDP 8.0, the QEMU image and
-Raspberry Pi 5: **[docs/QNX_SETUP.md](docs/QNX_SETUP.md)**. In short:
+Full walkthrough from zero on Windows, including the QNX license and SDP 8.0:
+**[docs/QNX_SETUP.md](docs/QNX_SETUP.md)**. The recommended route needs no admin rights, no WSL
+and no SSH: Keel ships an `mkifs` buildfile ([`target/qemu`](target/qemu)) for a RAM-only QNX 8.0
+boot image that boots straight into `keel-agent`, and QEMU's user networking forwards
+`127.0.0.1:7878` to it.
+
+```powershell
+# once: QNX SDP 8.0 from the QNX Software Center (default C:\Users\<you>\qnx800), then
+winget install SoftwareFreedomConservancy.QEMU
+
+powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1   # qcc + mkifs -> target\qemu\out\keel-x86_64.ifs (~16 MB)
+powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1      # serial ksh in this terminal; -Headless for background
+
+# second terminal
+cd examples\brake-by-wire
+keel doctor --target 127.0.0.1:7878        # keel-agent 0.1.0 on QNX 8.0.0 x86pc
+keel run priority_inversion --target 127.0.0.1:7878
+```
+
+QEMU runs in software emulation (TCG) with 2 vCPUs: timings are emulated and are not hardware
+numbers. Keep 2 vCPUs (with 1, even `nominal` misses deadlines because the agent's drain thread
+competes for the only CPU); WHPX acceleration does not work with this image. Other routes, a
+`mkqnximage` VM in WSL2 and a Raspberry Pi 5, deploy the same binaries over SSH:
 
 ```sh
 # in a QNX SDP 8.0 environment (qnxsdp-env.sh / qnxsdp-env.bat)
 make -C target build-x86_64 install TARGET=root@<target>:/tmp/keel INSTALL_ARCH=x86_64
                                                   # aarch64le for Raspberry Pi 5
 ssh root@<target> /tmp/keel/keel-agent -v         # listens on TCP 7878
-
-# on the host
-cd examples/brake-by-wire
-keel doctor --target <target-ip>:7878
 keel run priority_inversion --target <target-ip>:7878
 KEEL_TARGETS=<target-ip>:7878 keel serve --open   # the target appears in Studio's target list
 ```
@@ -202,30 +240,39 @@ KEEL_TARGETS=<target-ip>:7878 keel serve --open   # the target appears in Studio
 | Item | Value |
 |---|---|
 | QNX version | **QNX SDP 8.0** (QNX OS 8.0) |
-| Targets | **QEMU x86_64** (QNX 8.0 image from `mkqnximage` or the Quick Start Target Image) and **Raspberry Pi 5, aarch64le** (QNX 8.0 Quick Start Target Image) |
-| Target toolchain | `qcc` (gcc-based) from SDP 8.0: `-Vgcc_ntox86_64`, `-Vgcc_ntoaarch64le`; GNU make from the SDP |
+| Targets | **QEMU x86_64**: Keel's own `mkifs` boot image ([`target/qemu`](target/qemu), verified), or a `mkqnximage` / Quick Start Target Image VM. **Raspberry Pi 5, aarch64le** (QNX 8.0 Quick Start Target Image; build verified, not yet run) |
+| Target toolchain | `qcc` (gcc-based) from SDP 8.0: `-Vgcc_ntox86_64`, `-Vgcc_ntoaarch64le`; GNU make and `mkifs` from the SDP |
 | Host tools | Python **3.10+**, PyYAML. Optional: `anthropic` for AI assist |
 | Studio rebuild | Node **18+** (CI uses 20). Only needed to change Studio; the built UI is committed in `host/keel/server/static` |
 | Host-side C checks | `zig cc` (engine unit tests, target syntax check), no SDP needed |
-| Host OS | Windows 10/11, Linux, macOS for the host tools. QNX's QEMU images run on an Ubuntu host (WSL2 on Windows) |
+| Host OS | Windows 10/11, Linux, macOS for the host tools. Keel's boot image runs in QEMU for Windows directly; QNX's `mkqnximage` QEMU images run on an Ubuntu host (WSL2 on Windows) |
 
 ### Target verification
 
-To be filled in from real runs. Until a row says otherwise, nothing has been verified on QNX.
+Recorded from real runs. The QEMU column is QNX 8.0.0 (`x86pc`) in QEMU x86_64 with 2 vCPUs in
+software emulation (TCG): verdicts are real kernel behaviour, but **absolute timings are
+emulated**, not hardware measurements. Counts are per 5 s run.
 
 | Check | QEMU x86_64 (SDP 8.0) | Raspberry Pi 5 (SDP 8.0) |
 |---|---|---|
 | `make` with `qcc` builds all products without warnings | ✅ 2026-12-09, `-Vgcc_ntox86_64`, 0 errors / 0 warnings | ✅ 2026-12-09 (build only), `-Vgcc_ntoaarch64le`, 0 errors / 0 warnings |
-| SDP 8.0 `libc.so.6` exports every symbol the shim interposes (`MsgSend*`, `MsgReceive*`, `MsgReply*`, `MsgError*`, `MsgSendPulse*`, `name_attach`, `name_open`, `ConnectDetach`) | ✅ checked with `ntox86_64-nm -D` | — (same libc API) |
-| `keel doctor` reaches the agent (HELLO reports QNX 8.0) | _not yet run_ | _not yet run_ |
-| `nominal` passes | _not yet run_ | _not yet run_ |
-| `priority_inversion` fails with `timing.reply_within` + `prio.min` | _not yet run_ | _not yet run_ |
-| `priority_fixed` passes under the same load | _not yet run_ | _not yet run_ |
-| `clamp_bug`, `protocol_skip_init` fail with the expected rule | _not yet run_ | _not yet run_ |
-| `stubbed_brake` passes (agent stub serves brake_ctrl) | _not yet run_ | _not yet run_ |
-| `fault_injection` detects the injected 7 ms delay | _not yet run_ | _not yet run_ |
-| `.kev` fetched and opens in System Profiler with Keel markers | _not yet run_ | _not yet run_ |
-| Measured worst `BRAKE_REQ` latency, inversion vs fixed | _not yet run_ | _not yet run_ |
+| SDP 8.0 `libc.so.6` exports every symbol the shim interposes (`MsgSend*`, `MsgReceive*`, `MsgReply*`, `MsgError*`, `MsgSendPulse*`, `name_attach`, `name_open`, `ConnectDetach`) | ✅ 2026-12-09, checked with `ntox86_64-nm -D` | — (same libc API) |
+| Boot image (`target/qemu/keel-x86_64.build`) builds with `mkifs` and boots into `keel-agent` | ✅ 2026-12-09, ~16 MB image | — (QEMU only) |
+| `keel doctor` reaches the agent (HELLO reports QNX 8.0) | ✅ 2026-12-09, `keel-agent 0.1.0 on QNX 8.0.0 x86pc` | _not yet run_ |
+| `nominal` passes | ✅ 2026-12-09, 490 `BRAKE_REQ` / 246 `RADAR_FRAME` observed via the shim; worst `BRAKE_ACK` 4.07 ms (limit 5), worst `RADAR_ACK` 0.66 ms (limit 2) | _not yet run_ |
+| Act 1: `priority_inversion` fails with `timing.reply_within` + `prio.min` | ✅ 2026-12-09, FAIL 4/4 runs: 4–9 late `BRAKE_ACK`s, worst 10.4–12.0 ms; `prio.min` on all ~472 `BRAKE_REQ`s | _not yet run_ |
+| Act 2: `priority_overcorrected` meets the brake deadline but fails on `RADAR_FRAME` | ✅ 2026-12-09, FAIL 4/4 runs: 22–28 `RADAR_ACK`s over 2 ms | _not yet run_ |
+| Act 3: `priority_fixed` passes under the same load | ✅ 2026-12-09, PASS 4/4 runs, worst `BRAKE_ACK` 4.3–4.8 ms | _not yet run_ |
+| `clamp_bug`, `protocol_skip_init` fail with the expected rule | ✅ 2026-12-09, 26 `field.range` (decel 12.5 outside [0, 9.81]); 293 `protocol.order` | _not yet run_ |
+| `stubbed_brake` passes (agent stub serves brake_ctrl) | ✅ 2026-12-09, stub served `keel_demo/brake_ctrl` | _not yet run_ |
+| `fault_injection` detects the injected 7 ms delay | ✅ 2026-12-09, PASS (the delay was detected) | _not yet run_ |
+| `.kev` fetched, Keel markers in the kernel timeline | ✅ 2026-12-09, ~40 MB per run in `.keel/traces`; decoded with `traceprinter`, marks and violations present as `USREVENT` strings | _not yet run_ |
+| `.kev` opened in the System Profiler GUI | _not yet done_ | _not yet done_ |
+| Worst `BRAKE_ACK`, inversion vs fixed | 10.4–12.0 ms vs 4.3–4.8 ms (emulated timing) | _not yet run_ |
+
+Before the priority scenarios used `brake_ctrl -w 2500`, the 3 ms default work left so little
+slack that `priority_fixed` passed only 2 of 3 runs, failing once on a single 5.23 ms reply:
+emulator jitter, not a priority effect.
 
 ## Repository layout
 
@@ -238,6 +285,7 @@ target/                   QNX side (C)
   common/keel_ring.h      shared-memory ring ABI between shim and agent
   demo/                   radar, fusion, brake_ctrl, cpu_hog
   compat/                 syntax-check stubs for the host. NOT QNX headers
+  qemu/                   mkifs buildfile + PowerShell scripts: QNX 8.0 boot image for QEMU x86_64
   Makefile, common.mk     qcc build for x86_64 and aarch64le
 host/                     Python package `keel` (CLI, compilers, client, store, verdicts,
                           regressions, report, HTTP server, simulator, AI assist) and tests
@@ -273,7 +321,8 @@ the target runs.
 ## AI assist: what it does and what it never does
 
 Optional. Set `ANTHROPIC_API_KEY` and `pip install -e "host[ai]"`; without a key every AI
-control is disabled and everything else works the same.
+control is disabled and everything else works the same. As of 2026-12-09 it has not yet been
+called against the live API: its tests use a fake client.
 
 **What it does**
 
@@ -303,11 +352,17 @@ HTML report show AI output in a separate box labelled "AI hypothesis — not evi
 - **Verified on the host:** the contract and scenario compilers, the C engine (unit tests under
   `-Werror` and UBSan), simulator/engine parity, verdicts, store, client, server, regressions,
   report, AI citation validation, Studio build.
-- **Not yet verified:** anything on QNX. The agent, shim and demos compile against
-  [`target/compat`](target/compat/README.md) stubs written from the SDP 8.0 documentation; the
-  first `qcc` build may need small signature fixes. The Makefile has not been run. See
-  [Target verification](#target-verification) and the limitations in
-  [`target/README.md`](target/README.md).
+- **Verified on QNX 8.0 (QEMU x86_64, 2 vCPU, software emulation), 2026-12-09:** the `qcc`
+  build for x86_64 and aarch64le (0 errors, 0 warnings), the boot image, `keel doctor`, and every
+  demo scenario with the expected verdict, including the three priority acts in 4 of 4 runs each,
+  and kernel-trace capture with Keel's markers in the `.kev` (decoded with `traceprinter`). Details
+  in [Target verification](#target-verification).
+- **Emulated timing.** QEMU without hardware acceleration emulates the CPU, so latencies such as
+  "worst `BRAKE_ACK` 4.07 ms" describe that emulator, not a real ECU. The verdicts come from the
+  real QNX scheduler and kernel, but hardware numbers need hardware.
+- **Not yet done:** any run on a Raspberry Pi 5 (aarch64le is build-only), opening a `.kev` in the
+  System Profiler GUI, and any live AI call (no API key was available; the AI path is tested only
+  against a fake client). Limitations are listed in [`target/README.md`](target/README.md).
 - **Simulated output is labelled.** Events carry `"simulated": true`; Studio shows a banner;
   reports carry a SIMULATED watermark. The simulator's "trace" is a placeholder, not a `.kev`.
   Studio's `?mock=1` mode (UI review without a server) shows canned data and canned AI text, and

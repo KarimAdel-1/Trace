@@ -31,22 +31,25 @@ keel run priority_inversion           # the story: BRAKE_ACK misses 5 ms -> exit
 keel show latest                      # verdict, violations grouped by rule, latency table
 keel report latest --open             # standalone HTML evidence report
 keel regress latest                   # regressions/regress_priority_inversion_<id>.yaml
-keel run priority_fixed               # fusion at priority 40: passes under the same load
+keel run priority_fixed               # fusion at priority 32 (above the hog, below radar): passes under the same load
 keel serve --open                     # Keel Studio on http://127.0.0.1:8787
 ```
 
 Everything produced by the simulator is labelled SIMULATED (console, Studio, report watermark).
 Set `KEEL_SIM_SPEED=10` to run simulated scenarios ten times faster than real time.
 
-On a real target, start `keel-agent` on QNX and pass its address:
+On a real target, start `keel-agent` on QNX and pass its address. With Keel's QEMU boot image
+([docs/QNX_SETUP.md, section 4](../docs/QNX_SETUP.md#4-recommended-keels-boot-image-on-qemu-for-windows))
+the agent is already running and forwarded to `127.0.0.1:7878`:
 
 ```
-keel doctor --target 10.0.2.15:7878   # reachability + agent/OS/release/arch
-keel run priority_inversion --target 10.0.2.15:7878
+keel doctor --target 127.0.0.1:7878   # reachability + agent/OS/release/arch: keel-agent 0.1.0 on QNX 8.0.0 x86pc
+keel run priority_inversion --target 127.0.0.1:7878
 ```
 
 The component binaries must already exist at the scenario's launch paths on the target
-(`/tmp/keel/<name>` in the examples); deployment is outside the CLI's scope.
+(`/tmp/keel/<name>` in the examples; the QEMU image provides them); deployment is outside the
+CLI's scope.
 
 ## Commands
 

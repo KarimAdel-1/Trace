@@ -1,72 +1,99 @@
-# Keel demo video script (target length 2:45, hard limit 3:00)
+# Keel demo video script (target length 2:48, hard limit 3:00)
 
-One story, told end to end: a brake request that misses its 5 ms deadline because of QNX
-priority inheritance, found by a contract, explained with evidence, locked in by a regression,
-fixed, and confirmed in System Profiler.
+One story in three acts, recorded on a real QNX 8.0 kernel: a brake request misses its 5 ms
+deadline because of QNX priority inheritance; the obvious fix (raise the client's priority) meets
+that deadline but breaks the radar interface; the right priority, between the CPU hog and radar,
+passes. Keel's contracts on every interface are what reveal act 2.
 
 ## Recording modes
 
 | Mode | When | What must be on screen |
 |---|---|---|
-| **Real QNX (primary)** | The agent runs on QNX 8.0 in QEMU x86_64 or on a Raspberry Pi 5 | The QNX serial console or SSH session with `keel-agent -v` visible at least once; Studio's target picker showing the QNX target; **no** SIMULATED banner |
-| **Simulator (fallback)** | No working target at recording time | Studio's **SIMULATED** banner stays visible in every Studio shot; a lower-third caption reads "Simulator: same protocol, not a QNX run"; skip shot 9 (System Profiler) or show it only with a real `.kev` captured earlier, captioned with its date and target |
+| **Real QNX via QEMU (primary)** | The Keel boot image runs in QEMU on the recording PC ([QNX_SETUP.md, section 4](QNX_SETUP.md#4-recommended-keels-boot-image-on-qemu-for-windows)) | The QEMU serial console with the QNX boot messages and `Keel: target ready`, at least once; `keel doctor` reporting `QNX 8.0.0 x86pc`; Studio's target picker showing `127.0.0.1:7878`; **no** SIMULATED banner. A lower-third caption, once, during the first run: "QNX 8.0 in QEMU (software emulation): verdicts from the real kernel, timings emulated" |
+| Real QNX on a Raspberry Pi 5 | Only if a Pi 5 run has been done and recorded in the README's Target verification table | Same, with the SSH session to the Pi instead of the QEMU console |
+| **Simulator (fallback)** | No working target at recording time | Studio's **SIMULATED** banner visible in every Studio shot; a caption "Simulator: same protocol, not a QNX run"; no kernel-trace shot |
 
 Never cut the SIMULATED banner out of a frame, and never present simulator numbers as QNX
-measurements. The AI shot needs `ANTHROPIC_API_KEY`; Studio's `?mock=1` mode shows canned AI text
-and must not be recorded as if it were model output.
+measurements. Never call QEMU timings hardware measurements. The AI shot needs
+`ANTHROPIC_API_KEY`; Studio's `?mock=1` mode shows canned AI text and must not be recorded as if it
+were model output. As of 2026-12-09 the AI path has not been called live, so rehearse it first or
+drop the shot (see the cut list).
 
 ## Preparation checklist
 
-- [ ] Target booted, binaries in `/tmp/keel`, `keel-agent -v` running ([QNX_SETUP.md](QNX_SETUP.md))
-- [ ] `keel doctor --target <ip>:7878` green
-- [ ] Rehearsal: `priority_inversion` fails on this target at least 3 runs out of 3. If not, use a
-      copy with `duration_ms: 10000` or `cpu_hog -i 100` and say so in narration
-- [ ] `ANTHROPIC_API_KEY` set in the shell that runs `keel serve`
-- [ ] `KEEL_TARGETS=<ip>:7878 keel serve --open` from `examples/brake-by-wire`; old runs cleared
-      (rename `.keel/`) so the run list is short
-- [ ] VS Code open on `examples/brake-by-wire`, with the QNX Toolkit installed
+- [ ] `powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1` succeeded
+- [ ] `powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1` running in a visible
+      terminal (interactive, default 2 vCPUs, no WHPX), console shows `Keel: target ready`
+- [ ] `keel doctor --target 127.0.0.1:7878` prints `keel-agent 0.1.0 on QNX 8.0.0 x86pc`
+- [ ] Rehearsal, 3 runs each: `priority_inversion` FAIL, `priority_overcorrected` FAIL (on
+      `RADAR_FRAME` only), `priority_fixed` PASS. Each was 4 of 4 on 2026-12-09; if a rehearsal
+      differs, re-take rather than narrate around it
+- [ ] Old runs cleared (rename `examples/brake-by-wire/.keel/`) so the run list is short; keep one
+      `.kev` from a rehearsal `priority_inversion` run for the trace shot
+- [ ] `ANTHROPIC_API_KEY` set in the shell that runs `keel serve` (only for the AI shot)
+- [ ] `$env:KEEL_TARGETS = "127.0.0.1:7878"; keel serve --open` from `examples/brake-by-wire`
+- [ ] VS Code open on `examples/brake-by-wire`, with the three priority scenario files in tabs
+- [ ] A cmd prompt with `qnxsdp-env.bat` loaded, for `traceprinter`
 - [ ] Browser at 1920×1080, zoom 110 %, notifications off; terminal font 16 pt or larger
-- [ ] Record the 4-second inversion run live; everything else can be re-taken
+- [ ] Record the three 5-second runs live; everything else can be re-taken
 
 ## Shot list
 
 | Time | Screen | Narration |
 |---|---|---|
-| **0:00–0:12** | Title card: "Keel: contract-based integration validation for QNX 8.0". Cut to a diagram of radar → fusion → brake_ctrl, with cpu_hog to the side | "QNX systems are separate processes talking through message passing, built by different teams. Each piece passes its own tests. Integration is where things break, late, on a loaded target." |
-| **0:12–0:30** | VS Code: `contracts/brake_ctrl.yaml`, highlight `reply_within_us: 5000` and `min_sender_priority: 15`; then Studio **Contracts** view showing the same contract with its byte layout and state machine | "Keel makes the interface explicit. This contract says a brake request is answered within 5 milliseconds and must be sent at priority 15 or higher, because on QNX the server inherits the client's priority. The contract compiles to a format the C engine on the target checks." |
-| **0:30–0:42** | Terminal split: left, SSH into the QNX target showing `keel-agent -v` waiting; right, `keel doctor --target <ip>:7878` with OS QNX, release 8.0, arch | "On the target, keel-agent loads that contract. Components run unmodified. A preloaded shim records every MsgSend and MsgReply into shared memory, so the latency we measure is the real one." |
-| **0:42–1:05** | Studio **Run**: pick scenario `priority_inversion`, target = the QNX target, press Run. Live swimlane timeline fills; latency bars cross the red 5 ms line; violation counter climbs; agent console scrolls on the left | "Here fusion sends at priority 10, while a priority-30 CPU hog runs in bursts. Watch the reply latency. Every bar past the red line is a brake acknowledgement that came too late. The verdict is computed by deterministic code: this run fails." |
-| **1:05–1:25** | Click a `timing.reply_within` violation. **Inspector**: expected 5000 µs, observed (the measured value), raw payload hex with decoded fields, evidence chips; then click the `prio.min` violation | "Every violation carries its evidence: the request, the reply, the timestamps, the raw bytes, decoded against the contract. And a second rule fires: fusion sends below the minimum priority. Those two facts together are the bug." |
-| **1:25–1:45** | Press **E** (Explain). Inspector's AI box with the badge "AI hypothesis — not evidence" and the disclaimer; each hypothesis shows a confidence label and its evidence chips; click a chip (e.g. `#100`) to jump to that event | "Optionally, Claude explains it: priority inheritance runs brake_ctrl at 10, so the hog preempts it. Note the label. This is a hypothesis, not a verdict. Every claim cites event numbers, and Keel checks those citations against the evidence before showing them." |
-| **1:45–1:58** | Click **Make regression**, confirm the dialog. Toast shows `regressions/regress_priority_inversion_<id>.yaml`; open it briefly in VS Code: header comment with source run and violation seqs, `expect` lines | "One click turns this failure into a regression test: same launch set, same load, and an expectation for each defect. It fails while the bug is present." |
-| **1:58–2:12** | VS Code: in the regression file, change fusion's args from `["-p", "10"]` to `["-p", "40"]`, save. Studio: run the regression on the same target | "The fix is one number. Run fusion above the hog, at 40. brake_ctrl inherits 40 and can't be preempted." |
-| **2:12–2:25** | Studio: green **PASS**, all expectations ticked, latency bars well under the line (worst-case latency visible). Runs list shows red then green for the same scenario family | "Same target, same load: every brake acknowledgement inside 5 milliseconds. The regression passes, and stays in the repo to keep it that way." |
-| **2:25–2:42** | Back on the failing run, click **Trace .kev**. VS Code with the QNX Toolkit opens the `.kev` in System Profiler; zoom to a Keel violation marker: brake_ctrl READY while cpu_hog RUNNING | "Keel doesn't replace QNX's tools; it feeds them. During the run, tracelogger captured a kernel trace, and Keel marked each step and violation in it. Here is the preemption itself, in System Profiler, at the exact moment Keel flagged." |
-| **2:42–2:55** | End card: three lines: "Contracts, not guesses. Evidence, not opinions. Regressions, not repeats." Repo URL, "Apache-2.0", "QNX SDP 8.0 · QEMU x86_64 · Raspberry Pi 5" | "Keel: contract-based integration validation for QNX 8.0. Open source, and it runs today on the simulator in three commands." |
+| **0:00–0:10** | Title card: "Keel: contract-based integration validation for QNX 8.0". Cut to a diagram of radar (35) → fusion → brake_ctrl, with cpu_hog (30) to the side | "QNX systems are separate processes talking through message passing, built by different teams. Each piece passes its own tests. Integration is where things break, late, on a loaded target." |
+| **0:10–0:22** | VS Code: `contracts/brake_ctrl.yaml`, highlight `reply_within_us: 5000` and `min_sender_priority: 15`; flick to `contracts/radar_fusion.yaml`, highlight `reply_within_us: 2000` | "Keel makes each interface explicit. A brake request is answered within 5 milliseconds and sent at priority 15 or higher, because on QNX the server inherits the client's priority. A radar frame is answered within 2 milliseconds." |
+| **0:22–0:34** | The QEMU terminal: end of the QNX boot log, `Keel: target ready`, a `pidin` line showing `keel-agent`. Then a second terminal: `keel doctor --target 127.0.0.1:7878` → `keel-agent 0.1.0 on QNX 8.0.0 x86pc` | "This is a real QNX 8.0 kernel, in QEMU on this laptop, booted from an image Keel builds. The components run unmodified; a preloaded shim records every MsgSend and MsgReply into shared memory." |
+| **0:34–0:58** | **Act 1.** Studio **Run**: scenario `priority_inversion`, target `127.0.0.1:7878`, Run. Swimlane fills; `BRAKE_ACK` latency bars cross the red 5 ms line; violation counter climbs; red **FAIL**. Caption (once): "QNX 8.0 in QEMU (software emulation): verdicts from the real kernel, timings emulated" | "Act one. Fusion sends at priority 10 while a priority-30 CPU hog runs in bursts. brake_ctrl inherits 10, the hog preempts it, and every bar past the red line is a brake acknowledgement that came too late. Deterministic code decides: fail." |
+| **0:58–1:12** | Click a `timing.reply_within` violation. **Inspector**: expected 5000 µs, observed (the measured value, around 10 to 12 ms), raw payload hex with decoded fields; then the `prio.min` violation | "Every violation carries its evidence: request, reply, timestamps, raw bytes decoded against the contract. And a second rule fires on every request: fusion sends below the minimum priority. That's the cause, not just the symptom." |
+| **1:12–1:24** | *(optional, see cut list)* Press **E** (Explain). AI box with the badge "AI hypothesis — not evidence"; a hypothesis with its confidence label and evidence chips; click a chip | "Optionally, Claude explains it. Note the label: a hypothesis, not a verdict, and Keel checks every cited event number against the evidence before showing it." |
+| **1:24–1:34** | Click **Make regression**, confirm. Toast shows `regressions/regress_priority_inversion_<id>.yaml`; open it briefly: header with source run, `expect` lines | "One click turns this failure into a regression test: same launch set, same load, an expectation for each defect." |
+| **1:34–2:00** | **Act 2.** VS Code: `priority_overcorrected.yaml`, highlight fusion `["-p", "40"]`. Studio: run it. `BRAKE_ACK` bars now under the line; then the radar lane: `RADAR_ACK` bars cross the 2 ms line; red **FAIL**; click one `timing.reply_within` on `RADAR_FRAME` | "Act two: the obvious fix. Raise fusion above the hog, to 40. The brake deadline holds. But now brake_ctrl does its work at 40, above radar's 35, and fusion's radar handler starves: radar acknowledgements miss 2 milliseconds. Keel found this on the real kernel; we had assumed 40 was the fix. The failure just moved to another interface, and only a contract on every interface shows it." |
+| **2:00–2:18** | **Act 3.** VS Code: `priority_fixed.yaml`, fusion `["-p", "32"]`. Studio: run it; green **PASS**, all expectations ticked, worst-case latency visible. Runs list: red, red, green | "Act three: priority 32, above the hog, below radar. Same kernel, same load: every brake and every radar deadline met." |
+| **2:18–2:36** | Kernel trace. Studio run page of act 1: **Trace .kev**; Explorer showing the file in `.keel/traces` (about 40 MB). cmd: `traceprinter -f <file> \| findstr /c:"keel "` scrolling `USREVENT` lines: `keel mark load phase begins`, `keel violation seq=…` | "Keel feeds QNX's own tools rather than replacing them. During each run, tracelogger captured a real kernel trace, and Keel wrote its marks and violations into it. They sit on the kernel timeline, ready for System Profiler." |
+| **2:36–2:48** | End card: "Contracts, not guesses. Evidence, not opinions. Regressions, not repeats." Repo URL, "Apache-2.0", "QNX SDP 8.0 · QEMU x86_64 · aarch64le build" | "Keel: contract-based integration validation for QNX 8.0. Open source, and it runs today on QNX 8.0 under QEMU, or on its simulator in three commands." |
 
-Running time with transitions: about 2:55. If over, cut shot 0:30–0:42 to five seconds (doctor
-output only).
+Running time with transitions: about 2:48.
+
+**Cut list if over 3:00, or if the AI shot is not ready:** drop 1:12–1:24 (AI) and move everything
+after it up 12 s; then trim 0:22–0:34 to six seconds (doctor output only).
+
+**If System Profiler has been opened by recording time** (not done as of 2026-12-09): replace the
+`traceprinter` part of 2:18–2:36 with the `.kev` in System Profiler, zoomed to a Keel violation
+marker with brake_ctrl READY at 10 while cpu_hog is RUNNING at 30, and narrate "here is the
+preemption itself, at the moment Keel flagged it". Only claim what the frame shows.
 
 ## Simulator fallback, shot by shot
 
 If recording without a target, keep the same script with these changes:
 
-- 0:30–0:42: show `keel run priority_inversion --target sim` in the terminal instead of the agent;
-  narration: "Today we're on Keel's simulator, which speaks the same protocol as the agent and
-  labels everything it produces as simulated."
+- 0:22–0:34: show `keel run priority_inversion --target sim` in the terminal instead of the QEMU
+  console; narration: "Today we're on Keel's simulator, which speaks the same protocol as the agent
+  and labels everything it produces as simulated."
 - Every Studio shot: SIMULATED banner visible, caption "Simulator run".
-- 2:25–2:42: replace with the HTML evidence report (**Report** button) showing the SIMULATED
-  watermark, unless a real `.kev` from an earlier target run exists. The simulator's trace file is
-  a placeholder and does not open in System Profiler.
-- End card: replace "runs today on" claims with exactly what was shown.
+- 1:34–2:00 (act 2): show it only if the simulator reproduces the radar misses; otherwise say in
+  narration that act 2 was observed on QNX 8.0 and point to the README's Target verification table,
+  without showing simulator output as if it were that run.
+- 2:18–2:36: replace with the HTML evidence report (**Report** button) showing the SIMULATED
+  watermark. The simulator's trace file is a placeholder and is not a `.kev`.
+- End card: replace "runs today on QNX 8.0" with exactly what was shown.
 
 ## Commands used (for re-takes)
 
-```sh
-cd examples/brake-by-wire
-KEEL_TARGETS=<ip>:7878 keel serve --open
-keel run priority_inversion --target <ip>:7878      # terminal-only take
+```powershell
+powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1
+powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1
+cd examples\brake-by-wire
+keel doctor --target 127.0.0.1:7878
+$env:KEEL_TARGETS = "127.0.0.1:7878"; keel serve --open
+keel run priority_inversion --target 127.0.0.1:7878        # terminal-only takes
+keel run priority_overcorrected --target 127.0.0.1:7878
+keel run priority_fixed --target 127.0.0.1:7878
 keel regress latest
-keel run regress_priority_inversion_<id> --target <ip>:7878
 keel report latest --open
+```
+
+```bat
+rem cmd, after qnxsdp-env.bat
+traceprinter -f examples\brake-by-wire\.keel\traces\<run_id>.kev | findstr /c:"keel "
 ```

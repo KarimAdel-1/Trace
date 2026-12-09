@@ -71,11 +71,21 @@ def test_compile_missing_file(capsys):
 
 def test_check_workspace(capsys, example_ws):
     code, out, _ = run_cli(capsys, "check", "-w", str(example_ws.root))
-    assert code == 0 and "2 contracts, 7 scenarios: 0 errors, 0 warnings" in out
+    assert code == 0 and "2 contracts, 8 scenarios: 0 errors, 0 warnings" in out
     (example_ws.root / "contracts" / "broken.yaml").write_text("contract: broken\nservice: x\nmessages: 3\n",
                                                                encoding="utf-8")
     code, out, err = run_cli(capsys, "check", "-w", str(example_ws.root))
     assert code == 1 and "contracts/broken.yaml:3: error" in err
+
+
+def test_overcorrected_priority_fails_on_the_radar_path(capsys, example_ws):
+    ws = str(example_ws.root)
+    code, out, _ = run_cli(capsys, "run", "priority_overcorrected", "-w", ws, "--target", "sim",
+                           "--run-id", "po-run-1")
+    assert code == 1 and "FAIL" in out and "VIOLATION timing.reply_within" in out
+    code, out, _ = run_cli(capsys, "show", "po-run-1", "-w", ws)
+    assert code == 0 and "timing.reply_within on RADAR_FRAME" in out
+    assert "timing.reply_within on BRAKE_REQ" not in out
 
 
 def test_full_workflow_run_show_report_regress(capsys, example_ws, tmp_path):

@@ -80,6 +80,7 @@ def test_sim_scenarios_tell_the_demo_story(example_ws):
     expected = {
         "nominal": (True, set()),
         "priority_inversion": (False, {"timing.reply_within", "prio.min"}),
+        "priority_overcorrected": (False, {"timing.reply_within"}),
         "priority_fixed": (True, set()),
         "clamp_bug": (False, {"field.range"}),
         "protocol_skip_init": (False, {"protocol.order"}),

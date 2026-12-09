@@ -6,27 +6,43 @@ record (MsgSend start, reply received, pulse sent) and feeds them through the Py
 checker, so every ``msg``/``reply``/``pulse``/``violation`` event is produced by the same rules the
 C engine applies.  The model itself never decides that something is a violation.
 
-Model topology (documented so the numbers can be explained):
+Model topology (documented so the numbers can be explained).  It is calibrated against the
+reference target, QNX 8.0 on QEMU x86_64 with 2 vCPUs, running the binaries in target/demo:
 
-* Two cores.  ``brake_ctrl`` and ``cpu_hog`` are pinned to core 0 (the actuator partition);
-  ``radar``, ``fusion`` and the agent run on core 1.  Only core 0 sees CPU contention.
+* Two CPUs.  ``cpu_hog`` runs one SCHED_FIFO thread per CPU, so while it bursts at priority H
+  (default 30, 8 ms every ~503 ms) *every* CPU is taken by it: any work at priority <= H makes no
+  progress until the burst ends.  Work above H keeps one CPU while the hog spins on the other;
+  the two vCPUs then share host time, so that work advances at ``HOG_SHARE_RATE`` of full speed
+  (this is why a 2.5 ms request served during a burst takes up to ~4.5 ms on the target).
+  For a few ms after each burst (``CATCHUP_MS``, drawn per burst) the system threads the hog
+  starved (io-sock, the agent's output path) catch up first, so work at or below the hog's
+  priority runs at ``CATCHUP_RATE``; the request fusion sends right after the burst may then
+  just miss 5 ms too.
+  Bursts follow cpu_hog.c's absolute schedule: start + k * (``-i`` + ``-s``) ms.
 * QNX priority inheritance: ``brake_ctrl``'s receive thread runs each request at the *sender's*
-  priority.  While ``cpu_hog`` bursts at priority P, request work at priority <= P on core 0 is
-  preempted until the burst ends; work at priority > P is unaffected.  This is why
-  ``fusion -p 10`` + ``cpu_hog -p 30`` misses the 5 ms BRAKE_ACK deadline and ``fusion -p 40`` does
-  not.
-* ``radar`` (default priority 25) sends RADAR_FRAME to fusion at 50 Hz and a SENSOR_TICK pulse at
-  100 Hz on an ideal timer grid with small Gaussian jitter.
-* ``fusion`` (default priority 21) has a receive thread (stores the latest frame, replies RADAR_ACK)
-  and a control thread that, on every SENSOR_TICK, computes the braking demand
+  priority, i.e. fusion's control priority (``fusion -p``).  BRAKE_REQ costs ``-w`` us of CPU
+  (default 3000, like ``brake_ctrl -w``) plus a little IPC/system noise.  So ``fusion -p 10`` with
+  ``cpu_hog -p 30`` stalls brake work for a whole burst and misses the 5 ms BRAKE_ACK deadline.
+* ``radar`` (default priority 35) sends a SENSOR_TICK pulse to fusion every 10 ms on an absolute
+  timer grid (small Gaussian jitter) and, right after every second tick, a RADAR_FRAME (50 Hz).
+* ``fusion`` (default control priority 20) has a receive thread, which runs at the *sender's*
+  priority (radar's 35 for RADAR_FRAME), stores the latest frame and replies RADAR_ACK; and a
+  control thread that, on every SENSOR_TICK, computes the braking demand
   ``decel = v^2 / (2 (range - 1 m))`` from the latest frame and sends BRAKE_REQ to brake_ctrl.
   Ticks that arrive while a BRAKE_REQ is outstanding coalesce into one follow-up request.
   ``--clamp-bug`` skips the [0, 9.81] clamp when range < 4 m; ``--skip-init`` starts the control
   loop before sending BRAKE_INIT and only initialises after brake_ctrl rejects the first request.
+* Frame handler vs brake work: a RADAR_FRAME arrives right after the tick that starts a
+  BRAKE_REQ, so fusion's frame handler and brake_ctrl's work run at the same moment.  Usually
+  they get one CPU each, but with probability ``SHARED_CPU_P`` (the other CPU is busy with radar,
+  the agent's drain thread or the kernel; calibrated to the ~10 % late RADAR_ACKs the target
+  shows at ``fusion -p 40``) they share one CPU and the
+  higher priority wins.  If brake work runs at a priority >= the handler's (``fusion -p 40`` above
+  radar's 35), the handler waits for the rest of the brake work and RADAR_ACK misses its 2 ms
+  deadline; below it (``-p 32``, ``-p 20``) the handler preempts the brake work instead.
 * The scripted world is an approaching obstacle: range falls from 40 m to about 2.8 m over the run
   while the required deceleration rises from about 1.2 to 12.4 m/s^2.
-* ``brake_ctrl`` serves requests one at a time in 300-900 us (BRAKE_INIT 150-300 us); BRAKE_REQ
-  while not armed is answered with status 1.
+* BRAKE_INIT costs 150-300 us; BRAKE_REQ while not armed is answered with status 1 at once.
 
 Faults are applied in the sender's "shim" exactly as PROTOCOL.md section 3 describes; stubs answer
 from the loaded contract via :meth:`ServiceDef.build_stub_reply`; ``send`` lines are replayed by the
@@ -66,7 +82,13 @@ CLAMP_BUG_RANGE_M = 4.0
 #: QNX errno values
 ETIMEDOUT, ENOSYS, EEXIST = 260, 89, 17
 
-DEFAULT_PRIORITY = {"radar": 25, "fusion": 21, "brake_ctrl": 20, "cpu_hog": 30}
+DEFAULT_PRIORITY = {"radar": 35, "fusion": 20, "brake_ctrl": 20, "cpu_hog": 30}
+BRAKE_DEFAULT_WORK_US = 3000  # brake_ctrl -w default: CPU time per BRAKE_REQ
+HOG_SHARE_RATE = 0.62         # speed of work above the hog's priority while the hog bursts
+CATCHUP_MS = (2.0, 6.5)       # after a burst, the system threads it starved catch up first...
+CATCHUP_RATE = 0.45           # ...so work at or below the hog's priority runs at this speed
+SHARED_CPU_P = 0.10           # P(fusion's frame handler shares a CPU with brake work)
+TICKS_PER_FRAME = 2           # radar: 100 Hz ticks, a RADAR_FRAME after every second one
 AGENT_PRIORITY = 21           # keel-agent's stub and replay threads
 REPLAY_TID, STUB_TID = 9, 8
 DROP_TIMEOUT_US = 5000        # client-side timeout for a dropped message without within_us
@@ -142,35 +164,57 @@ def world(u: float) -> tuple[float, float]:
 
 
 class Core0:
-    """CPU-time model for core 0, where cpu_hog bursts at a fixed priority."""
+    """CPU-time model for the brake path under cpu_hog load.
+
+    The timeline is split into segments with a speed for work at or below the hog's priority
+    and one for work above it: during a burst (0, ``HOG_SHARE_RATE``); for a catch-up period
+    (``CATCHUP_MS``, drawn per burst) after it (``CATCHUP_RATE``, 1); full speed elsewhere."""
 
     def __init__(self) -> None:
-        self.bursts: list[tuple[int, int]] = []    # sorted [start, end) in ns
+        self.segments: list[tuple[int, int, float, float]] = []   # sorted [start, end), rates
         self._starts: list[int] = []
+        self.bursts: list[tuple[int, int]] = []
         self.hog_prio = -1
 
-    def set_bursts(self, bursts: list[tuple[int, int]], prio: int) -> None:
+    def set_bursts(self, bursts: list[tuple[int, int]], prio: int, catchup_ns: list[int]) -> None:
         self.bursts = sorted(bursts)
-        self._starts = [b[0] for b in self.bursts]
         self.hog_prio = prio
+        segs: list[tuple[int, int, float, float]] = []
+        for k, (b0, b1) in enumerate(self.bursts):
+            segs.append((b0, b1, 0.0, HOG_SHARE_RATE))
+            c1 = b1 + catchup_ns[k]
+            if k + 1 < len(self.bursts):
+                c1 = min(c1, self.bursts[k + 1][0])
+            if c1 > b1:
+                segs.append((b1, c1, CATCHUP_RATE, 1.0))
+        self.segments = segs
+        self._starts = [g[0] for g in segs]
 
     def run(self, start: int, cost: int, prio: int) -> int:
         """Finish time of ``cost`` ns of CPU work at ``prio`` that becomes ready at ``start``."""
-        if not self.bursts or prio > self.hog_prio:
-            return start + cost
-        t, remaining = start, cost
+        if not self.segments or cost <= 0:
+            return start + max(cost, 0)
+        low = prio <= self.hog_prio
+        t, remaining = start, float(cost)
         i = max(bisect.bisect_right(self._starts, t) - 1, 0)
+        n = len(self.segments)
         while True:
-            # Skip over a burst we are inside of.
-            while i < len(self.bursts) and self.bursts[i][1] <= t:
+            while i < n and self.segments[i][1] <= t:
                 i += 1
-            if i < len(self.bursts) and self.bursts[i][0] <= t < self.bursts[i][1]:
-                t = self.bursts[i][1]
+            if i < n and self.segments[i][0] <= t:          # inside segment i
+                _, end, r_low, r_high = self.segments[i]
+                rate = r_low if low else r_high
+                if rate > 0.0:
+                    need = remaining / rate
+                    if t + need <= end:
+                        return int(math.ceil(t + need))
+                    remaining -= (end - t) * rate
+                t = end
                 i += 1
                 continue
-            next_start = self.bursts[i][0] if i < len(self.bursts) else None
+            next_start = self.segments[i][0] if i < n else None
             if next_start is None or t + remaining <= next_start:
-                return t + remaining
+                return int(math.ceil(t + remaining))
             remaining -= next_start - t
             t = next_start
 
@@ -210,26 +254,37 @@ class Server:
 
 
 class BrakeCtrl(Server):
-    def __init__(self, sim: "Simulation", proc: Proc) -> None:
+    def __init__(self, sim: "Simulation", proc: Proc, opts: dict[str, str]) -> None:
         self.sim, self.proc = sim, proc
         self.service = BRAKE_SERVICE
         self.endpoint = proc.ep()
         self.attached_at = proc.spawn_t + 1_800 * US
         self.armed = False
         self.busy_until = 0
+        self.work_us = max(_opt_int(opts, "w", BRAKE_DEFAULT_WORK_US), 0)
+        #: Recent BRAKE_REQ work intervals ``(start, end, priority)``, newest last.
+        self.jobs: list[tuple[int, int, int]] = []
         self.rng = _rng(sim.name, "brake_ctrl.service")
 
     def handle(self, payload: bytes, prio: int, reply: ReplyFn, corr: int) -> None:
         now = self.sim.now
         mtype = struct.unpack_from("<H", payload, 0)[0] if len(payload) >= 2 else -1
+        actuator = mtype == T_BRAKE_REQ and len(payload) >= 8 and self.armed
         if mtype == T_BRAKE_INIT:
             cost = int((150 + 150 * self.rng.random()) * US)
+        elif actuator:
+            # demo_burn_cpu_us(work_us) plus IPC and the odd kernel/agent preemption.
+            cost = int((self.work_us * self.rng.uniform(1.0, 1.03) + self.rng.uniform(20, 80)) * US)
         else:
-            cost = int((300 + 600 * self.rng.betavariate(2.2, 3.0)) * US)
+            cost = int((20 + 40 * self.rng.random()) * US)
+        # Now and then an interrupt or the agent's drain thread (priority 50) takes the CPU.
+        stolen = int(self.rng.uniform(100, 600) * US) if self.rng.random() < 0.03 else 0
         start = max(now, self.busy_until)
         # Priority inheritance: the receive thread does this work at the sender's priority.
-        done = self.sim.core0.run(start, cost, prio)
+        done = self.sim.core0.run(start, cost, prio) + stolen
         self.busy_until = done
+        if actuator:
+            self.jobs = self.jobs[-3:] + [(start, done, prio)]
 
         def finish() -> None:
             if mtype == T_BRAKE_INIT and len(payload) >= 4:
@@ -260,22 +315,49 @@ class Fusion(Server):
         self.pending = False
         self.seq = 0
         self.rng = _rng(sim.name, "fusion.compute")
+        self.cpu_rng = _rng(sim.name, "fusion.cpu")
         sim.at(proc.spawn_t + 3_000 * US, lambda: sim.connect(proc, BRAKE_SERVICE, self._start))
 
     # receive thread ------------------------------------------------------------------------
     def handle(self, payload: bytes, prio: int, reply: ReplyFn, corr: int) -> None:
         mtype = struct.unpack_from("<H", payload, 0)[0] if len(payload) >= 2 else -1
         cost = int((40 + 120 * self.rng.random()) * US)
+        if self.rng.random() < 0.02:
+            cost += int(self.rng.uniform(100, 450) * US)       # kernel / agent preemption
         if mtype == T_RADAR_FRAME and len(payload) >= 16:
             seq, rng_m, closing = struct.unpack_from("<Iff", payload, 4)
+            arrived = self.sim.now
 
             def ack() -> None:
                 if math.isfinite(rng_m) and math.isfinite(closing):
                     self.latest = (rng_m, closing)
                 reply(0, struct.pack("<HHI", T_RADAR_ACK, 0, seq))
-            self.sim.at(self.sim.now + cost, ack)
+
+            def handled() -> None:
+                # The receive thread runs at the sender's priority.  If brake work at a priority
+                # >= that overlapped the handler and the two shared a CPU, the handler only
+                # completes once that work is done.
+                job = self._blocking_brake_job(arrived, self.sim.now, prio)
+                if job is not None and self.cpu_rng.random() < SHARED_CPU_P:
+                    start, end, _ = job
+                    residual = max(cost - max(start - arrived, 0), 0)
+                    self.sim.at(end + residual, ack)
+                    return
+                ack()
+            self.sim.at(arrived + cost, handled)
         else:
             self.sim.at(self.sim.now + cost, lambda: reply(-ENOSYS, b""))
+
+    def _blocking_brake_job(self, t0: int, t1: int, prio: int) -> tuple[int, int, int] | None:
+        """brake_ctrl work at priority >= ``prio`` that was running during [t0, t1]."""
+        brake = self.sim.servers.get(BRAKE_SERVICE)
+        if not isinstance(brake, BrakeCtrl):
+            return None
+        for job in reversed(brake.jobs):
+            start, end, jprio = job
+            if jprio >= prio and start <= t1 and end > t0:
+                return job
+        return None
 
     def pulse(self, code: int, value: int) -> None:
         if code != SENSOR_TICK_CODE or not self.ready or self.latest is None:
@@ -319,7 +401,9 @@ class Fusion(Server):
     def _control_step(self) -> None:
         self.busy = True
         decel = self.decel()
-        compute = int((50 + 70 * self.rng.random()) * US)
+        # The control thread runs at fusion's -p priority: cpu_hog bursts stall it too.
+        compute = self.sim.core0.run(self.sim.now, int((10 + 30 * self.rng.random()) * US),
+                                     self.proc.prio) - self.sim.now
 
         def send() -> None:
             self.seq = (self.seq + 1) & 0xFFFFFFFF
@@ -345,6 +429,9 @@ class Fusion(Server):
 
 
 class Radar:
+    """radar.c: a SENSOR_TICK pulse every 10 ms and, right after every second tick, a
+    RADAR_FRAME (MsgSend, blocks until RADAR_ACK)."""
+
     def __init__(self, sim: "Simulation", proc: Proc) -> None:
         self.sim, self.proc = sim, proc
         self.frame_rng = _rng(sim.name, "radar.frames")
@@ -356,29 +443,7 @@ class Radar:
         sim.at(proc.spawn_t + 1_000 * US, lambda: sim.connect(proc, FUSION_SERVICE, self._connected))
 
     def _connected(self) -> None:
-        t0 = self.sim.now + int(self.frame_rng.uniform(0.5, 2.0) * MS)
-        self._schedule_frame(t0, 0)
-        self._schedule_tick(t0 + int(self.tick_rng.uniform(1.0, 4.0) * MS), 0)
-
-    def _schedule_frame(self, base: int, k: int) -> None:
-        t = base + k * 20 * MS + int(self.frame_rng.gauss(0, 60) * US)
-        if t <= self.sim.end_ns:
-            self.sim.at(max(t, self.sim.now), lambda: self._frame(base, k))
-
-    def _frame(self, base: int, k: int) -> None:
-        self._schedule_frame(base, k + 1)
-        if self.busy:
-            return                                   # fusion still busy with the last frame: drop
-        self.seq += 1
-        rng_m, closing = world(self.sim.now / self.sim.end_ns)
-        rng_m = max(rng_m + self.noise_rng.gauss(0, 0.03), 0.0)
-        closing = closing + self.noise_rng.gauss(0, 0.05)
-        payload = struct.pack("<HHIff", T_RADAR_FRAME, 0, self.seq, rng_m, closing)
-        self.busy = True
-
-        def done(status: int, data: bytes) -> None:
-            self.busy = False
-        self.sim.client_send(self.proc, 1, self.proc.prio, FUSION_SERVICE, payload, done)
+        self._schedule_tick(self.sim.now + int(self.tick_rng.uniform(1.0, 4.0) * MS), 0)
 
     def _schedule_tick(self, base: int, k: int) -> None:
         jitter = max(min(self.tick_rng.gauss(0, 250), 900), -900)
@@ -389,8 +454,25 @@ class Radar:
     def _tick(self, base: int, k: int) -> None:
         self._schedule_tick(base, k + 1)
         self.tick += 1
-        self.sim.client_pulse(self.proc, 2, self.proc.prio, FUSION_SERVICE, SENSOR_TICK_CODE,
+        self.sim.client_pulse(self.proc, 1, self.proc.prio, FUSION_SERVICE, SENSOR_TICK_CODE,
                               self.tick)
+        if self.tick % TICKS_PER_FRAME == 0:
+            gap = int(self.frame_rng.uniform(4, 15) * US)        # MsgSendPulse returns first
+            self.sim.at(self.sim.now + gap, self._frame)
+
+    def _frame(self) -> None:
+        if self.busy:
+            return                                   # still blocked on the last frame: skip
+        self.seq += 1
+        rng_m, closing = world(self.sim.now / self.sim.end_ns)
+        rng_m = max(rng_m + self.noise_rng.gauss(0, 0.03), 0.0)
+        closing = closing + self.noise_rng.gauss(0, 0.05)
+        payload = struct.pack("<HHIff", T_RADAR_FRAME, 0, self.seq, rng_m, closing)
+        self.busy = True
+
+        def done(status: int, data: bytes) -> None:
+            self.busy = False
+        self.sim.client_send(self.proc, 1, self.proc.prio, FUSION_SERVICE, payload, done)
 
 
 class Stub(Server):
@@ -550,6 +632,13 @@ class Simulation:
         while self._next_tick < t_ns and self._next_tick <= self.end_ns:
             self._tick(self._next_tick)
             self._next_tick += TICK_NS
+
+    def sender_exited(self, pid: int) -> None:
+        """keel-agent reaped ``pid``: its periodic pulses are no longer expected."""
+        self._advance(self.now)
+        if self.recording is not None:
+            self.recording.append(("exit", pid))
+        self.checker.sender_exited(pid)
 
     def observe(self, obs: Observation) -> None:
         self._advance(obs.t_ns)
@@ -726,11 +815,12 @@ class Simulation:
                 proc.exit_t = self.now
                 self.side("component", comp=launch.component, pid=pid, state="exited",
                           exit_status=1)
+                self.sender_exited(pid)
             self.at(exit_t, fail)
             return
 
         if mname == "brake_ctrl":
-            srv = BrakeCtrl(self, proc)
+            srv = BrakeCtrl(self, proc, opts)
             self.servers[BRAKE_SERVICE] = srv
         elif mname == "fusion":
             self.servers[FUSION_SERVICE] = Fusion(self, proc, flags)
@@ -742,16 +832,21 @@ class Simulation:
     def _setup_hog(self, proc: Proc, opts: dict[str, str]) -> None:
         burst_ms = max(_opt_int(opts, "b", 8), 0)
         interval_ms = max(_opt_int(opts, "i", 500), 1)
+        step_ms = max(_opt_int(opts, "s", 3), 0)
         rng = _rng(self.name, "cpu_hog")
-        t = proc.spawn_t + int(rng.uniform(0.15, 0.65) * interval_ms * MS)
         bursts = []
-        while t < self.end_ns and burst_ms > 0:
-            # cpu_hog spins for the burst, then nanosleep()s for the interval; QNX rounds sleeps
-            # up to the next 1 ms clock tick, so bursts drift against the 10 ms sensor grid.
-            length = int(burst_ms * MS * rng.uniform(0.99, 1.01))
-            bursts.append((t, t + length))
-            t += length + interval_ms * MS + int(rng.uniform(0.0, 1.0) * MS)
-        self.core0.set_bursts(bursts, proc.prio)
+        k = 1
+        while burst_ms > 0:
+            # cpu_hog.c: burst k starts at start + k * (interval + step) on an absolute schedule
+            # (the step walks the burst across the 10 ms sensor grid); the wake-up lands on the
+            # next 1 ms clock tick.
+            t = proc.spawn_t + k * (interval_ms + step_ms) * MS + int(rng.uniform(0.0, 1.0) * MS)
+            if t >= self.end_ns:
+                break
+            bursts.append((t, t + int(burst_ms * MS * rng.uniform(0.995, 1.005))))
+            k += 1
+        catchup = [int(rng.uniform(*CATCHUP_MS) * MS) for _ in bursts]
+        self.core0.set_bursts(bursts, proc.prio, catchup)
 
     def _replay(self, send) -> None:
         if self._replay_busy:
@@ -781,7 +876,7 @@ class Simulation:
                   contracts=self.contracts.contract_ids)
         self.at(100 * US, lambda: self.log(
             "info", "Simulated target: behavioural model of the brake-by-wire demo "
-                    "(2 cores; brake_ctrl and cpu_hog share core 0). Not a real QNX system."))
+                    "(2 CPUs, calibrated against QNX 8.0 on QEMU x86_64). Not a real QNX system."))
         if sc.trace:
             self.at(200 * US, lambda: self.side("trace", state="started", path=self.trace_path))
         for service in sc.stubs:
@@ -813,7 +908,9 @@ class Simulation:
         self.now = self.end_ns
         self._advance(self.end_ns + 1)              # remaining grid ticks, up to end_ns
         if self._next_tick - TICK_NS != self.end_ns:
-            self._tick(self.end_ns)                 # the teardown tick
+            # The teardown tick.  Like keel-agent, checker time stops when the run's duration
+            # has elapsed: stopping the components is not a missing pulse or a late reply.
+            self._tick(self.end_ns)
         return RunPlan(self.events, self.end_ns, self.components, sc.trace, self.trace_path,
                        self.run_id, latency_msgs(self.contracts))
 

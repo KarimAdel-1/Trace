@@ -349,11 +349,46 @@ def test_priority_inversion_misses_deadlines_during_hog_bursts(wire):
         assert rep["latency_ns"] > 5_000_000
     prio = next(e for e in evs if e["kind"] == "violation" and e["rule"] == "prio.min")
     assert prio["message"] == "fusion sent BRAKE_REQ at priority 10; contract requires at least 15"
-    # The late replies are clustered in hog bursts (8 ms every ~500 ms), not spread evenly.
+    # The late replies are clustered in hog bursts (8 ms every ~500 ms), not spread evenly, and
+    # their number is in the range seen on the QNX target (4-9 per 5 s run, worst 10-12 ms).
     assert len({v["t_ns"] // 400_000_000 for v in late}) <= len(late)
+    assert 3 <= len(late) <= 12
+    assert 9_000_000 < max(by_seq[v["evidence"][1]]["latency_ns"] for v in late) < 13_500_000
 
 
-@pytest.mark.parametrize("prio", ["16", "31", "40"])
+def test_priority_overcorrected_starves_the_radar_path(wire):
+    """fusion -p 40: brake work inherits 40, above radar's 35, and delays fusion's frame handler."""
+    evs = _story(wire, "priority_overcorrected")
+    late = [e for e in evs if e["kind"] == "violation"]
+    assert late and {(v["rule"], v["msg_id"]) for v in late} == {("timing.reply_within", "RADAR_FRAME")}
+    assert all(re.fullmatch(r"RADAR_ACK arrived \d+\.\d\d ms after RADAR_FRAME; contract allows 2\.00 ms",
+                            v["message"]) for v in late)
+    frames = [e for e in evs if e["kind"] == "msg" and e["msg_id"] == "RADAR_FRAME"]
+    assert 0.05 * len(frames) <= len(late) <= 0.2 * len(frames)      # target: ~22-34 of ~246
+    lat = [e["latency_ns"] for e in evs if e["kind"] == "reply" and e["msg_id"] == "BRAKE_ACK"]
+    assert lat and max(lat) < 5_000_000
+
+
+def test_scenario_verdicts_match_the_target():
+    from keel.workspace import Workspace
+    from keel.sim.kct import parse_kct
+    from keel.sim.kst import parse_kst
+    from keel.sim.model import Simulation
+    ws = Workspace(EXAMPLES_DIR)
+    expected = {"priority_inversion": {("prio.min", "BRAKE_REQ"), ("timing.reply_within", "BRAKE_REQ")},
+                "priority_overcorrected": {("timing.reply_within", "RADAR_FRAME")},
+                "priority_fixed": set(), "nominal": set(),
+                "regress_priority_inversion_017f": {("prio.min", "BRAKE_REQ"),
+                                                    ("timing.reply_within", "BRAKE_REQ")}}
+    for name, rules in expected.items():
+        entry = ws.scenario(name)
+        kct = ws.bundle_kct(entry.result.model["contracts"])
+        evs = Simulation(parse_kct(kct), parse_kst(entry.result.kst), "v", {}).build().events
+        got = {(e["rule"], e["msg_id"]) for e in evs if e["kind"] == "violation"}
+        assert got == rules, name
+
+
+@pytest.mark.parametrize("prio", ["16", "31", "34", "35", "40"])
 def test_fusion_priority_above_the_hog_meets_the_deadline(wire, prio):
     from keel.workspace import Workspace
     ws = Workspace(EXAMPLES_DIR)
@@ -363,10 +398,13 @@ def test_fusion_priority_above_the_hog_meets_the_deadline(wire, prio):
     evs = _run(wire, text, kct_text=ws.bundle_kct(entry.result.model["contracts"]))
     rules = _violations(evs)
     assert "prio.min" not in rules
-    if int(prio) >= 31:
-        assert "timing.reply_within" not in rules
+    late = {e["msg_id"] for e in evs if e["kind"] == "violation" and e["rule"] == "timing.reply_within"}
+    if int(prio) >= 35:                           # brake work now outranks fusion's radar handler
+        assert late == {"RADAR_FRAME"}
+    elif int(prio) >= 31:                         # above the hog, below radar: the fix
+        assert late == set()
     else:                                         # above min_prio but still below the hog
-        assert rules["timing.reply_within"] > 0
+        assert late == {"BRAKE_REQ"}
 
 
 def test_clamp_bug_sends_unclamped_decel_close_to_the_obstacle(wire):
@@ -418,7 +456,7 @@ def test_fault_injection_delay_is_caught(wire):
     late = [e for e in evs if e["kind"] == "violation"]
     assert [v["rule"] for v in late] == ["timing.reply_within"] and late[0]["corr"] == f["corr"]
     rep = next(e for e in evs if e["kind"] == "reply" and e["corr"] == f["corr"])
-    assert 7_000_000 < rep["latency_ns"] < 8_500_000
+    assert 10_000_000 < rep["latency_ns"] < 11_500_000          # 7 ms delay + ~3 ms brake work
 
 
 # ------------------------------------------------------------------------------- faults

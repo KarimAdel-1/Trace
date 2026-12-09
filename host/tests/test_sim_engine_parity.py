@@ -108,6 +108,12 @@ int main(int argc, char **argv)
             keel_checker_tick(k, (uint64_t)t);
             continue;
         }
+        if (line[0] == 'X') {
+            long pid;
+            sscanf(line, "X %ld", &pid);
+            keel_checker_sender_exited(k, (int32_t)pid);
+            continue;
+        }
         if (line[0] == 'B') {
             int si, len;
             char mid[KEEL_NAME_MAX];
@@ -195,6 +201,8 @@ def _script_line(item: tuple[str, object]) -> str:
     kind, payload = item
     if kind == "tick":
         return f"T {payload}"
+    if kind == "exit":
+        return f"X {payload}"
     if kind == "stub":
         service, data = payload  # type: ignore[misc]
         return f"B {service} {data.hex() or '-'}"
@@ -226,6 +234,8 @@ def _run_py(kct: str, items: list) -> list[dict]:
     for kind, payload in items:
         if kind == "tick":
             checker.tick(payload)  # type: ignore[arg-type]
+        elif kind == "exit":
+            checker.sender_exited(payload)  # type: ignore[arg-type]
         elif kind == "stub":
             service, data = payload  # type: ignore[misc]
             status, reply, rid = contracts.service(service).build_stub_reply(data)
@@ -272,7 +282,8 @@ def _recording(scenario_name: str) -> tuple[str, list]:
     return kct, sim.recording
 
 
-@pytest.mark.parametrize("scenario", ["nominal", "priority_inversion", "priority_fixed", "clamp_bug",
+@pytest.mark.parametrize("scenario", ["nominal", "priority_inversion", "priority_fixed",
+                                      "priority_overcorrected", "clamp_bug",
                                       "protocol_skip_init", "stubbed_brake", "fault_injection"])
 def test_demo_observations_produce_identical_evidence(driver, tmp_path, scenario):
     kct, items = _recording(scenario)
@@ -343,10 +354,10 @@ def _edge_items() -> list:
         t += dt
         items.append(("obs", Observation(kind, t, svc, CLIENT, SERVER, corr=c, status=status, data=data)))
 
-    def pulse(code: int, dt: int, value: int = 0, svc="test/edge") -> None:
+    def pulse(code: int, dt: int, value: int = 0, svc="test/edge", src=CLIENT) -> None:
         nonlocal t
         t += dt
-        items.append(("obs", Observation(OBS_PULSE, t, svc, CLIENT, pulse_code=code, pulse_value=value)))
+        items.append(("obs", Observation(OBS_PULSE, t, svc, src, pulse_code=code, pulse_value=value)))
 
     def tick(dt: int) -> None:
         nonlocal t
@@ -395,6 +406,14 @@ def _edge_items() -> list:
     pulse(9, 300_000, 7)                                         # unknown pulse code
     pulse(1, 300_000, 8, svc="test/nocontract")                  # pulse to an unknown service
     tick(5)                                                      # sub-10 us durations
+    pulse(5, 100_000, 9)
+    items.append(("exit", 999))                                  # another process: no effect
+    items.append(("exit", CLIENT.pid))                           # the TICK sender exits
+    tick(10_000_000)                                             # not missing: sender is gone
+    pulse(5, 100_000, 10)                                        # late record from the same pid
+    tick(10_000_000)                                             # still quiet
+    pulse(5, 100_000, 11, src=ANON)                              # a new sender re-arms the check
+    tick(3_000_000)                                              # pulse.missing again
     reply(send(_ping(ctr=100)), _pong(ctr=50), dt=5_000)
     # Stub replies: copied field, defaults, short and unknown requests.
     for data in (_ping(ctr=0xDEADBEEF), _ping(size=6), struct.pack("<HHf", 0x3001, 0, 1.0),

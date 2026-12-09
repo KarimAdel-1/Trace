@@ -653,6 +653,32 @@ static void chk_pulse_missing(void)
     teardown();
 }
 
+static void chk_pulse_sender_exited(void)
+{
+    keel_observation o;
+    if (!setup()) return;
+    pulse(FUSION, MS(100), 1, 1);                 /* sender pid 4242 */
+    keel_checker_sender_exited(K, 999);           /* someone else: no effect */
+    keel_checker_sender_exited(K, 4242);
+    keel_checker_tick(K, MS(200));
+    CHECK_INT(cap_count_rule(&CAP, "pulse.missing"), 0);
+    pulse(FUSION, MS(105), 1, 2);                 /* a late-drained record from the same pid */
+    keel_checker_tick(K, MS(300));
+    CHECK_INT(cap_count_rule(&CAP, "pulse.missing"), 0);
+
+    /* A new sender re-arms the check. */
+    o = obs_make(KEEL_OBS_PULSE, FUSION, 0, MS(400), NULL, 0);
+    o.pulse_code = 1;
+    o.src.pid = 5151;
+    keel_checker_observe(K, &o);
+    keel_checker_tick(K, MS(411));
+    CHECK_INT(cap_count_rule(&CAP, "pulse.missing"), 0);
+    keel_checker_tick(K, MS(413));
+    CHECK_INT(cap_count_rule(&CAP, "pulse.missing"), 1);
+    keel_checker_sender_exited(NULL, 1);          /* NULL-safe */
+    teardown();
+}
+
 static void chk_unknown_pulse(void)
 {
     const keel_event *v;
@@ -1120,6 +1146,7 @@ void suite_checker(void)
     RUN(chk_timing_no_reply_tick);
     RUN(chk_pulse_period);
     RUN(chk_pulse_missing);
+    RUN(chk_pulse_sender_exited);
     RUN(chk_unknown_pulse);
     RUN(chk_protocol_order);
     RUN(chk_prio_min);

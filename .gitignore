@@ -26,3 +26,6 @@ studio/dist/
 # secrets
 .env
 *.key
+
+# QEMU target image build output
+target/qemu/out/

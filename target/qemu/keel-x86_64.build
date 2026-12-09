@@ -1,0 +1,146 @@
+###############################################################################
+# Keel QNX 8.0 target image for QEMU x86_64  (mkifs buildfile)
+#
+# A self-contained, RAM-only boot image: kernel, PCI, virtio networking, a serial
+# shell, kernel tracing, the Keel agent + shim and the brake-by-wire demo.
+# It boots straight into keel-agent listening on TCP 7878.
+#
+# Built by target/qemu/build-image.ps1 (mkifs from QNX SDP 8.0); run with
+# target/qemu/run-qemu.ps1, which forwards host 127.0.0.1:7878 to the guest.
+# Modelled on the SDP's own mkqnximage QEMU inputs (host/common/mkqnximage).
+#
+# SPDX-License-Identifier: Apache-2.0
+###############################################################################
+
+[image=20m]
+[virtual=x86_64,multiboot] boot = {
+    startup-x86 -D8250..115200 -zz
+    PATH=/proc/boot
+    LD_LIBRARY_PATH=/proc/boot
+    [+keeplinked uid=0 gid=0 perms=0700] LDQNX=/proc/boot/ldqnx-64.so.2 CONFIG_PATH=/proc/boot procnto-smp-instr -v
+}
+
+[+script] startup-script = {
+    procmgr_symlink /proc/boot/ldqnx-64.so.2 /usr/lib/ldqnx-64.so.2
+    procmgr_symlink /proc/boot/ksh /bin/sh
+    TERM=qansi
+    HOME=/
+    PCI_BKWD_COMPAT_MODULE=/proc/boot/pci_bkwd_compat.so
+    PCI_SLOG_MODULE=pci_slog2.so
+    PCI_CAP_MODULE_DIR=/proc/boot
+
+    display_msg "Keel: QNX SDP 8.0 target (QEMU x86_64) booting"
+    slogger2
+    waitfor /dev/slog2
+    devc-ser8250 -e -b115200 0x3f8,4
+    waitfor /dev/ser1
+    reopen /dev/ser1
+    pipe
+    waitfor /dev/pipe
+    random
+    waitfor /dev/random
+
+    display_msg "Keel: starting PCI and io-sock (virtio-net)"
+    pci-server --aspace-enable --config=/proc/boot/pci_server.cfg
+    waitfor /dev/pci
+    io-sock -m phy -m pci -d vtnet_pci
+    waitfor /dev/socket
+    if_up -p -r 20 vtnet0
+    # QEMU user-mode networking: guest 10.0.2.15, gateway 10.0.2.2
+    ifconfig vtnet0 10.0.2.15/24 up
+    route add default 10.0.2.2
+
+    # The demo scenarios launch components from /tmp/keel/<name>.
+    procmgr_symlink /proc/boot/radar      /tmp/keel/radar
+    procmgr_symlink /proc/boot/fusion     /tmp/keel/fusion
+    procmgr_symlink /proc/boot/brake_ctrl /tmp/keel/brake_ctrl
+    procmgr_symlink /proc/boot/cpu_hog    /tmp/keel/cpu_hog
+
+    display_msg "Keel: starting keel-agent on TCP 7878"
+    keel-agent -d /proc/boot -t /dev/shmem -T /proc/boot/tracelogger &
+    display_msg "Keel: target ready (serial shell on this console)"
+    [+session] ksh &
+}
+
+[perms=0444] pci_server.cfg = {
+[buscfg]
+DO_BUS_CONFIG=no
+
+[envars]
+PCI_DEBUG_MODULE=pci_debug2.so
+PCI_HW_MODULE=pci_hw-Intel_x86.so
+}
+
+# random (needed by io-sock) uses qcrypto with the OpenSSL 3 provider.
+[perms=0444] qcrypto.conf = {
+openssl-3 tags=*
+}
+
+[uid=0 gid=0 perms=0755]
+
+# --- runtime linker and libraries -------------------------------------------
+ldqnx-64.so.2
+libc.so.6
+libgcc_s.so.1
+libm.so.3
+libsocket.so.4
+libslog2.so.1
+libslog2parse.so.1
+libsecpol.so.1
+libz.so.2
+libexpat.so.2
+libjail.so.1
+libtracelog.so.1
+libpci.so.3.0
+libfsnotify.so.1
+libqcrypto.so.1.0
+libqh.so.1
+libcrypto.so.3
+libregex.so.1
+qcrypto-openssl-3.so
+
+# --- system services and drivers --------------------------------------------
+slogger2
+devc-ser8250
+pipe
+random
+pci-server
+pci_hw-Intel_x86.so
+pci_slog2.so
+pci_cap-0x01.so
+pci_cap-0x05.so
+pci_cap-0x10.so
+pci_cap-0x11.so
+pci_strings.so
+pci_bkwd_compat.so
+pci_debug2.so
+io-sock
+mods-pci.so
+mods-phy.so
+devs-vtnet_pci.so
+if_up
+ifconfig
+route
+tracelogger
+
+# --- shell and tools ----------------------------------------------------------
+ksh
+pidin
+slog2info
+on
+[type=link] waitfor=on
+toybox
+[type=link] ls=toybox
+[type=link] cat=toybox
+[type=link] echo=toybox
+[type=link] sleep=toybox
+[type=link] uname=toybox
+[type=link] rm=toybox
+
+# --- Keel ---------------------------------------------------------------------
+keel-agent
+libkeel-shim.so
+radar
+fusion
+brake_ctrl
+cpu_hog

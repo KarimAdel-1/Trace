@@ -10,6 +10,7 @@ Everything here runs on the QNX target. It covers the following:
 | `common/keel_ring.h` | (header) | Shared-memory MPSC ring, fault table and registration message. This is the agent/shim ABI. |
 | `demo/` | `radar`, `fusion`, `brake_ctrl`, `cpu_hog` | The ARCHITECTURE.md §5 demo system (`demo_msgs.h` is its wire format). |
 | `compat/` | (headers) | **NOT QNX headers.** They are syntax-check stubs only. See `compat/README.md`. |
+| `qemu/` | `keel-x86_64.ifs` | `mkifs` buildfile and PowerShell scripts for a RAM-only QNX 8.0 boot image that runs in QEMU x86_64 and boots straight into `keel-agent`. |
 | `engine/` | (engine team) | `keel_engine.h` is the frozen API. Its sources are compiled into `keel-agent`. |
 
 ## Architecture
@@ -75,13 +76,15 @@ Claims are atomic decrements of `remaining`. Every application emits a FAULT rec
 | replay | SCHED_RR `-R` (default 20), or per-send `prio=` | |
 | tracelogger | its own default | Writes into `-t` (default `/tmp/keel`). |
 | demo `radar` | 35 | 100 Hz tick pulses, 50 Hz frames. |
-| demo `fusion` control | 20 (`-p`) | The priority-inversion victim. |
-| demo `brake_ctrl` | inherits the client priority | 3 ms of CPU work per request (`-w`). |
+| demo `fusion` control | 20 (`-p`) | The variable in the priority story: 10, 40 and 32 in its three scenarios. |
+| demo `brake_ctrl` | inherits the client priority | `-w` µs of CPU work per request: 3 ms by default, 2.5 ms (`-w 2500`) in the priority scenarios. |
 | demo `cpu_hog` | SCHED_FIFO 30 (`-p`), one thread per CPU | 8 ms bursts every 500 + 3 ms (`-b`, `-i`, `-s` phase step). |
 
 ## Build
 
-Requires QNX SDP 8.0 (`source ~/qnx800/qnxsdp-env.sh`, or `qnxsdp-env.bat` on Windows).
+Requires QNX SDP 8.0 (`source ~/qnx800/qnxsdp-env.sh`, or `qnxsdp-env.bat` on Windows). On SDP 8.0
+both architectures build with 0 errors and 0 warnings (verified 2026-12-09); `-Wno-format-truncation`
+is deliberate, see the comment in `common.mk`.
 
 ```
 cd target
@@ -104,14 +107,39 @@ powershell -ExecutionPolicy Bypass -File target\agent\tests\run_tests.ps1 # ring
 
 ## Run
 
-### QEMU x86_64
+### QEMU x86_64, Keel's boot image (recommended, verified)
+
+On Windows, with SDP 8.0 in `%USERPROFILE%\qnx800` and QEMU installed
+(`winget install SoftwareFreedomConservancy.QEMU`), from the repository root:
+
+```
+powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1   # make build-x86_64 + mkifs -> target\qemu\out\keel-x86_64.ifs (~16 MB)
+powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1      # serial ksh here; -Headless, -Port, -Cpus (default 2)
+keel doctor --target 127.0.0.1:7878                                    # keel-agent 0.1.0 on QNX 8.0.0 x86pc
+```
+
+`qemu/keel-x86_64.build` packs `procnto-smp-instr`, `startup-x86` (multiboot), `pci-server`,
+`random` with `qcrypto`/OpenSSL 3 (io-sock needs `/dev/random`), `io-sock` with `devs-vtnet_pci` at
+the static address 10.0.2.15, `slogger2`, a serial `ksh`, `tracelogger`, and `keel-agent`,
+`libkeel-shim.so` and the four demos, symlinked at `/tmp/keel/<name>`. The startup script runs
+`keel-agent -d /proc/boot -t /dev/shmem -T /proc/boot/tracelogger`. QEMU user-mode networking
+forwards host `127.0.0.1:7878` to the agent: no admin rights, no WSL, no SSH. The image is
+RAM-only; rebuild it after changing target code.
+
+Use 2 vCPUs: with 1, TCG is too slow and even `nominal` misses deadlines because the drain thread
+competes for the only CPU. WHPX acceleration does not work (QNX startup reports
+`LAPIC Timer not supported ... No system clock`), and `-icount` makes timing far worse. Timing
+under TCG is emulated, so absolute latencies are not hardware numbers. Details:
+[docs/QNX_SETUP.md, section 4](../docs/QNX_SETUP.md#4-recommended-keels-boot-image-on-qemu-for-windows).
+
+### QEMU x86_64, mkqnximage VM (not yet run)
 
 1. Build and boot the image with `mkqnximage --type=qemu --arch=x86_64 --run` (SDP 8.0; QNX documents this for Ubuntu hosts, so use WSL2 on Windows) and get its address with `mkqnximage --getip`. If you boot QEMU yourself with user-mode networking instead of QNX's default bridge, forward the ports: `-netdev user,id=n0,hostfwd=tcp::7878-:7878,hostfwd=tcp::2222-:22`. Full walkthrough: [docs/QNX_SETUP.md](../docs/QNX_SETUP.md).
 2. Install: `make build-x86_64 install TARGET=root@localhost:/tmp/keel INSTALL_ARCH=x86_64`. For the forwarded port, add `SSH="ssh -p 2222" SCP="scp -P 2222"`.
 3. On the target: `/tmp/keel/keel-agent -v`.
 4. From the host, point the keel CLI at `localhost:7878`.
 
-### Raspberry Pi 5 (aarch64le)
+### Raspberry Pi 5 (aarch64le, build-only so far)
 
 1. Flash the QNX SDP 8.0 RPi5 BSP image and give it an address on your LAN.
 2. Run `make build-aarch64le install TARGET=root@<pi-ip>:/tmp/keel INSTALL_ARCH=aarch64le`.
@@ -128,11 +156,17 @@ On startup the agent creates `/dev/shmem/keel_faults` (mode 0666, so components 
 
 ### Demo story
 
-`radar` sends frames to `fusion`. Fusion's control thread (prio 10 in `priority_inversion`, default 20) sends `BRAKE_REQ` to `brake_ctrl`, which has 3 ms of real CPU work per request. `cpu_hog` (prio 30) periodically preempts it, and the brake request then misses its latency budget. That is priority inversion against the contract's deadline. `fusion --clamp-bug` skips the distance clamp below 4 m, so the payload range rule fires. `fusion --skip-init` violates the protocol state machine.
+`radar` (prio 35) sends frames to `fusion`. Fusion's control thread sends `BRAKE_REQ` to `brake_ctrl`, which burns `-w` µs of real CPU per request and serves it at the inherited client priority. `cpu_hog` (prio 30) bursts periodically. The three priority scenarios change only fusion's `-p`:
 
-A miss needs a hog burst to start while brake_ctrl is serving a request, which is about 3 ms of every 10 ms tick. During a burst fusion's control thread cannot run either, so only requests already in flight are hit. Radar and cpu_hog both wake on absolute schedules of the same clock. If the hog period were an exact multiple of 10 ms, every burst would land at the same offset after a tick, and launch timing alone would decide the whole run. Most runs would never show the miss. `cpu_hog` therefore adds a phase step (`-s`, default 3 ms) to every period. The burst start then visits every millisecond offset of the tick period once per 10 bursts, so the 5 s `priority_inversion` scenario (9 bursts at `-i 500`) always has bursts that preempt an in-flight BRAKE_REQ. `-s 0` restores the exact interval.
+1. `priority_inversion`, fusion at 10: the hog preempts brake_ctrl's work, and `BRAKE_ACK` misses its 5 ms budget (`timing.reply_within`), while every request breaks `prio.min`.
+2. `priority_overcorrected`, fusion at 40: brake_ctrl works at 40, above radar's 35, starving fusion's radar handler, so `RADAR_ACK` misses its 2 ms budget. The brake deadline is met. This was found on the real QNX 8.0 kernel; `-p 40` had been planned as the fix.
+3. `priority_fixed`, fusion at 32: above the hog, below radar. Every deadline is met.
 
-With `fusion -p 40` the same bursts cannot preempt brake_ctrl, because it serves the request at the inherited priority 40, above the hog's 30. That scenario then passes.
+On QNX 8.0 under QEMU (2 vCPU TCG) these gave FAIL, FAIL and PASS in 4 of 4 runs each; numbers are in the README's Target verification table. `fusion --clamp-bug` skips the distance clamp below 4 m, so the payload range rule fires. `fusion --skip-init` violates the protocol state machine.
+
+A miss needs a hog burst to start while brake_ctrl is serving a request, which is roughly the work time out of every 10 ms tick. During a burst fusion's control thread cannot run either, so only requests already in flight are hit. Radar and cpu_hog both wake on absolute schedules of the same clock. If the hog period were an exact multiple of 10 ms, every burst would land at the same offset after a tick, and launch timing alone would decide the whole run. Most runs would never show the miss. `cpu_hog` therefore adds a phase step (`-s`, default 3 ms) to every period. The burst start then visits every millisecond offset of the tick period once per 10 bursts, so the 5 s `priority_inversion` scenario (9 bursts at `-i 500`) always has bursts that preempt an in-flight BRAKE_REQ. `-s 0` restores the exact interval.
+
+The priority scenarios use `brake_ctrl -w 2500`, leaving 2.5 ms of slack to the 5 ms deadline. With the 3 ms default, emulator jitter under QEMU occasionally pushed one reply in `priority_fixed` just over 5 ms (5.23 ms once in 3 runs).
 
 ## Required abilities
 
@@ -169,8 +203,7 @@ Keel tries not to perturb the timing it measures.
 
 ## Limitations
 
-* **Headers are checked against the docs, not against an SDP install.** Every interposed or called QNX prototype was compared with the SDP 8.0 C Library Reference (see *API verification*). `compat/` mirrors those prototypes, so the syntax check fails if a wrapper signature drifts from the documented one. The real headers may still differ in ways the docs do not show, such as attributes or macros, so the first real `make` may need small fixes.
-* **The Makefile is untested.** There is no GNU make on the dev machine. `syntax_check.ps1` covers the same sources.
+* **Real builds, real runs on QEMU only.** `make` with SDP 8.0 `qcc` builds both architectures cleanly, and SDP 8.0's `libc.so.6` exports every interposed symbol (`ntox86_64-nm -D`). Everything has run on QNX 8.0 under QEMU x86_64 (software emulation, so timings are emulated). Nothing has run on a Raspberry Pi 5 yet. `compat/` still mirrors the documented prototypes for the host syntax check, and must be kept in step with the real headers.
 * **Tracelogger stop.** The flags `-w -n 0 -s <seconds> -f <file>` match the 8.0 utilities reference. That page only names SIGINT as the stop signal for ring mode (`-r`). For the linear mode used here, the agent sends SIGINT, waits 3 s, then sends SIGKILL, and `-s` bounds the trace anyway. If tracelogger fails, the agent emits an error event and the run continues.
 * Payload capture is limited to 512 bytes per message (`size` still reports the true length). Longer messages are marked truncated.
 * When the server side is not observed, the reply size is the client's receive buffer size, not the bytes actually replied.
@@ -181,7 +214,7 @@ Keel tries not to perturb the timing it measures.
 
 ## API verification
 
-Each QNX call Keel makes was checked against the official QNX SDP 8.0 documentation (December 2026), without an SDP install. Rows marked **fixed** changed code.
+Each QNX call Keel makes was checked against the official QNX SDP 8.0 documentation (December 2026), before an SDP install was available. Rows marked **fixed** changed code. The sources have since compiled cleanly against the real SDP 8.0 headers for x86_64 and aarch64le.
 
 | API | What the 8.0 docs say | Page |
 |---|---|---|
@@ -222,8 +255,7 @@ Each QNX call Keel makes was checked against the official QNX SDP 8.0 documentat
 | `qcc -V` | `gcc_ntox86_64` and `gcc_ntoaarch64le`. `-Wp,` and `-Wl,` pass options through, and `-f*` goes to the compiler. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/q/qcc.html |
 | `-l socket` | io-sock applications link the shared `libsocket.so`; io-sock has no `libsocket.a`. So `AGENT_LIBS = -lsocket -lm` is correct. | https://qnx.com/developers/docs/8.0/com.qnx.doc.qnxsdp.migration/topic/migrate_app.html |
 
-Not confirmed from the docs. Check these on the first real build:
+Not confirmed yet. (The `ntox86_64-ar` / `ntoaarch64-ar` names used for `libkeel-probe.a` were confirmed by the SDP 8.0 build; override them with `AR_PREFIX_<arch>=` if a future SDP differs.)
 
 * Whether libc's internal calls go through the PLT, for example the `_IO_CONNECT` that `name_open()` sends. If they do, the shim's per-thread guard passes them through. If they do not, they are invisible, which is also fine.
-* The `ntox86_64-ar` and `ntoaarch64-ar` names used for `libkeel-probe.a`. Override them with `AR_PREFIX_<arch>=` if they differ.
 * `MsgSendPulsePtr()` is not interposed, so pulses sent with it are not recorded.
