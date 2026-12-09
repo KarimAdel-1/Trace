@@ -226,6 +226,30 @@ def test_contract_resolved_from_workspace_object() -> None:
     assert pack["contract_excerpt"]["contract"] == "brake_ctrl"
 
 
+def test_contract_resolved_from_keel_workspace_env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The server calls explain_violation(run, events, seq) without a workspace; the excerpt is
+    still found through KEEL_WORKSPACE (or a workspace-looking cwd)."""
+    pytest.importorskip("keel.workspace")
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    (contracts / "brake.yaml").write_text(
+        "contract: brake_ctrl\nversion: 1\nservice: keel_demo/brake_ctrl\n"
+        "messages:\n  - id: BRAKE_CMD\n    type: 0x0101\n    size: 16\n    reply: BRAKE_ACK\n"
+        "    reply_within_us: 2000\n    min_sender_priority: 15\n"
+        "replies:\n  - id: BRAKE_ACK\n    size: 8\n",
+        encoding="utf-8",
+    )
+    from keel.workspace import Workspace
+
+    if not any(e.service == SERVICE for e in Workspace(tmp_path).contracts()):
+        pytest.skip("contract fixture does not compile with the current contract compiler")
+    monkeypatch.setenv("KEEL_WORKSPACE", str(tmp_path))
+    run, events = priority_inversion_run()
+    client = FakeClient({"summary": "s", "facts": [], "hypotheses": [], "next_steps": []})
+    ai.explain_violation(run, events, violation_seq(events), client=client)
+    assert sent_pack(client)["contract_excerpt"]["contract"] == "brake_ctrl"
+
+
 # --------------------------------------------------------------------------- citation validation
 
 

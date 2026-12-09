@@ -1,0 +1,21 @@
+# The fix for priority_inversion: fusion runs at priority 40, above the hog (30). Under priority
+# inheritance brake_ctrl now serves BRAKE_REQ at 40 and the hog cannot preempt it.
+# Expected outcome: PASS, with the same load as priority_inversion.
+scenario: priority_fixed
+description: Same CPU load as priority_inversion, fusion at prio 40; BRAKE_ACK meets 5 ms
+contracts: [radar_fusion, brake_ctrl]
+duration_ms: 5000
+trace: true
+launch:
+  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/keel/fusion,     args: ["-p", "40"]}
+  - {component: radar,      path: /tmp/keel/radar,      args: []}
+  - {component: cpu_hog,    path: /tmp/keel/cpu_hog,    args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}
+stubs: []
+faults: []
+marks:
+  - {at_ms: 1000, label: "load phase begins"}
+expect:
+  - {no_violation: timing.reply_within, message: BRAKE_REQ}
+  - {no_violation: prio.min,            message: BRAKE_REQ}
+  - {max_latency_us: 5000, message: BRAKE_REQ}

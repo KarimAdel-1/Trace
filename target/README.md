@@ -38,9 +38,9 @@ Everything here runs on the QNX target. It covers the following:
 
 ### Data path
 
-1. The shim's constructor runs only if `KEEL_COMP` is set. It creates `/keel_ring_<pid>` (`O_EXCL`, mode 0600) and maps the fault table read-only. Then it sends a `keel_reg_msg` to `keel/agent` with a 500 ms timeout. If there is no agent, or registration fails, the shim unmaps everything and becomes a pure pass-through (one predictable branch per call).
+1. The shim's constructor runs only if `KEEL_COMP` is set. It creates `/keel_ring_<pid>` (`O_EXCL`, mode 0600) and maps the fault table read-write (shims claim faults by atomically decrementing their `remaining` counters). Then it sends a `keel_reg_msg` to `keel/agent` with a 500 ms timeout. If there is no agent, or registration fails, the shim unmaps everything and becomes a pure pass-through (one predictable branch per call).
 2. The agent's registry checks that `msg.pid == info.pid`, maps the ring, **unlinks it immediately** (nothing leaks if either side crashes), and adds the pid to the fault table's observed list. It replies only after that.
-3. Each wrapped call reserves a slot (Vyukov bounded MPSC, 512 slots of up to 512 payload bytes). It fills the record (monotonic ns, both endpoint identities with pid/tid/priority, service, payload) and commits the slot. When the ring is full, the record is counted as lost and never blocks the caller.
+3. Each wrapped call reserves a slot (Vyukov bounded MPSC, 512 slots of up to 512 payload bytes; the engine checks fields across the whole captured prefix, while events carry at most the first 256 bytes as `payload_hex`). It fills the record (monotonic ns, both endpoint identities with pid/tid/priority, service, payload) and commits the slot. When the ring is full, the record is counted as lost and never blocks the caller.
 4. The drain thread wakes every 1 ms (absolute `clock_nanosleep`) and pops all rings plus the agent's internal ring (stubs and replay). It sorts the batch by timestamp, pairs client REPLY records with the server's REPLYLEN, and feeds `keel_checker_observe`, then `keel_checker_tick`. It turns results and violations into events and pushes them to the outq. The outq writer thread owns the socket, so a slow host can never stall the drain.
 
 ### Client and server records
@@ -62,7 +62,7 @@ Correlation ids are `((ring_idx + 1) << 32) | local`, which stay below 2^53 so J
 * `duplicate`: the message is sent twice.
 * `corrupt`: little-endian write into a private copy of the payload.
 
-Claims are atomic decrements of `remaining`. Every application emits a FAULT record and a `fault_applied` event.
+Claims are atomic decrements of `remaining`. Every application emits a FAULT record, which the agent turns into a `fault` event (PROTOCOL.md section 5).
 
 ## Threads and priorities
 

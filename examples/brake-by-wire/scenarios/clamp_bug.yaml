@@ -1,0 +1,17 @@
+# Planted defect: with --clamp-bug, fusion computes an unclamped deceleration (about 12 m/s^2)
+# once the obstacle is closer than 4 m. The contract allows at most 9.81 m/s^2.
+# Expected outcome: FAIL (field.range on BRAKE_REQ.decel_mps2).
+scenario: clamp_bug
+description: fusion --clamp-bug sends decel above 1 g when the obstacle is close
+contracts: [radar_fusion, brake_ctrl]
+duration_ms: 5000
+trace: false
+launch:
+  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/keel/fusion,     args: ["--clamp-bug"]}
+  - {component: radar,      path: /tmp/keel/radar,      args: []}
+stubs: []
+faults: []
+marks: []
+expect:
+  - {no_violation: field.range, message: BRAKE_REQ}

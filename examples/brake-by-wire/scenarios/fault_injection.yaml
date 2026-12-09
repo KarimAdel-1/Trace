@@ -1,0 +1,21 @@
+# Proves the checker itself: at t = 2 s the sender's shim delays one BRAKE_REQ by 7 ms, which
+# must be reported as timing.reply_within (deadline 5 ms). Everything else stays clean.
+# Expected outcome: PASS (the injected violation is detected, nothing else goes wrong).
+scenario: fault_injection
+description: A 7 ms delay injected into one BRAKE_REQ must be caught as timing.reply_within
+contracts: [radar_fusion, brake_ctrl]
+duration_ms: 4000
+trace: true
+launch:
+  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/keel/fusion,     args: []}
+  - {component: radar,      path: /tmp/keel/radar,      args: []}
+stubs: []
+faults:
+  - {at_ms: 2000, kind: delay_us, service: keel_demo/brake_ctrl, message: BRAKE_REQ, value: 7000, count: 1}
+marks:
+  - {at_ms: 2000, label: "inject 7 ms delay into BRAKE_REQ"}
+expect:
+  - {violation: timing.reply_within,    message: BRAKE_REQ}
+  - {no_violation: field.range,         message: "*"}
+  - {no_violation: protocol.order,      message: "*"}

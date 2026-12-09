@@ -1,0 +1,7 @@
+# Deliberately invalid: kct-check must reject it with "line 6: unknown field type 'u24' ...".
+kct 1
+service keel_demo/brake_ctrl brake_ctrl
+msg BRAKE_INIT type 0x2000 size 4 4
+field BRAKE_INIT version u16 2 eq 1
+field BRAKE_INIT flags u24 3
+end

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keel"
+version = "0.1.0"
+description = "Keel: contract-based integration validation for QNX 8.0 systems (host tools)"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Embedded Systems",
+]
+
+[project.optional-dependencies]
+ai = ["anthropic>=0.40"]
+test = ["pytest>=7"]
+
+[project.scripts]
+keel = "keel.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["keel*"]
+
+[tool.setuptools.package-data]
+keel = ["server/static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

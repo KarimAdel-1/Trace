@@ -1,0 +1,21 @@
+# The demo's centrepiece. fusion sends BRAKE_REQ at priority 10. QNX priority inheritance runs
+# brake_ctrl's receive thread at the *sender's* priority, so a priority-30 CPU hog preempts it
+# and BRAKE_ACK misses its 5 ms deadline. Expected outcome: FAIL (timing.reply_within, prio.min).
+scenario: priority_inversion
+description: fusion at prio 10 with a prio-30 CPU hog; BRAKE_ACK must still meet 5 ms
+contracts: [radar_fusion, brake_ctrl]
+duration_ms: 5000
+trace: true
+launch:
+  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/keel/fusion,     args: ["-p", "10"]}
+  - {component: radar,      path: /tmp/keel/radar,      args: []}
+  - {component: cpu_hog,    path: /tmp/keel/cpu_hog,    args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}
+stubs: []
+faults: []
+marks:
+  - {at_ms: 1000, label: "load phase begins"}
+expect:
+  - {no_violation: timing.reply_within, message: BRAKE_REQ}
+  - {no_violation: prio.min,            message: BRAKE_REQ}
+  - {max_latency_us: 5000, message: BRAKE_REQ}

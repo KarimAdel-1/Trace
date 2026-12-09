@@ -1,0 +1,32 @@
+# Brake-by-wire demo bundle (docs/ARCHITECTURE.md section 5), as keel's compiler emits it.
+# Used by host_test.ps1 / host_test.sh to smoke-test kct-check.
+kct 1
+service keel_demo/brake_ctrl brake_ctrl
+msg BRAKE_INIT type 0x2000 size 4 4 reply BRAKE_ACK within_us 5000
+field BRAKE_INIT version u16 2 eq 1
+msg BRAKE_REQ type 0x2001 size 16 16 reply BRAKE_ACK within_us 5000 min_prio 15
+field BRAKE_REQ seq u32 4 monotonic
+field BRAKE_REQ decel_mps2 f32 8 range 0 9.81
+field BRAKE_REQ deadline_us u32 12
+rmsg BRAKE_ACK type 0x2081 size 8 8
+field BRAKE_ACK status u16 2 oneof 0,1
+field BRAKE_ACK seq u32 4
+stub BRAKE_ACK status 0
+stub BRAKE_ACK seq $req.seq
+state initial idle
+trans idle BRAKE_INIT armed
+trans armed BRAKE_REQ armed
+end
+
+service keel_demo/fusion radar_fusion
+msg RADAR_FRAME type 0x1001 size 16 16 reply RADAR_ACK within_us 2000
+field RADAR_FRAME seq u32 4 monotonic
+field RADAR_FRAME range_m f32 8
+field RADAR_FRAME closing_mps f32 12
+rmsg RADAR_ACK type 0x1081 size 8 8
+field RADAR_ACK status u16 2
+field RADAR_ACK seq u32 4
+stub RADAR_ACK status 0
+stub RADAR_ACK seq $req.seq
+pulse SENSOR_TICK code 1 period_us 10000 jitter_us 2000
+end

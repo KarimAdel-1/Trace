@@ -1,0 +1,37 @@
+# Brake controller command interface (fictional brake-by-wire demo, see docs/ARCHITECTURE.md s.5).
+# Served by the `brake_ctrl` process; fusion is the only client.
+contract: brake_ctrl
+version: 1
+service: keel_demo/brake_ctrl
+description: Brake controller command interface
+messages:
+  - id: BRAKE_INIT                # must be the first message a client sends
+    type: 0x2000
+    size: 4
+    reply: BRAKE_ACK
+    reply_within_us: 5000
+    fields:
+      - {name: version, offset: 2, type: u16, eq: 1}
+  - id: BRAKE_REQ
+    type: 0x2001
+    size: 16
+    reply: BRAKE_ACK
+    reply_within_us: 5000         # end-to-end budget for one braking command
+    min_sender_priority: 15       # brake_ctrl inherits the sender's priority while serving it
+    fields:                       # (2:u16 flags is unconstrained and not decoded)
+      - {name: seq,        offset: 4,  type: u32, monotonic: true}
+      - {name: decel_mps2,  offset: 8,  type: f32, range: [0.0, 9.81]}   # at most 1 g
+      - {name: deadline_us, offset: 12, type: u32}
+replies:
+  - id: BRAKE_ACK
+    type: 0x2081
+    size: 8
+    fields:
+      - {name: status, offset: 2, type: u16, oneof: [0, 1]}   # 0 = applied, 1 = rejected
+      - {name: seq,    offset: 4, type: u32}
+    stub: {status: 0, seq: "$request.seq"}   # what `stubs: [keel_demo/brake_ctrl]` replies
+protocol:
+  initial: idle
+  transitions:
+    - {from: idle,  on: BRAKE_INIT, to: armed}
+    - {from: armed, on: BRAKE_REQ,  to: armed}

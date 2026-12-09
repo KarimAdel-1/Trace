@@ -3,12 +3,28 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from . import _client
 from ._client import AIError
 from .evidence import build_evidence_pack, resolve_contract_model, validate_explanation
 from .prompts import DISCLAIMER, EVENT_SPEC, EXPLAIN_INSTRUCTIONS, EXPLAIN_SCHEMA, PERSONA
+
+
+def _implicit_workspace() -> str | None:
+    """Workspace root when the caller did not pass one: ``KEEL_WORKSPACE``, else the current
+    directory if it looks like a Keel workspace (has ``.keel/`` or ``contracts/``).
+
+    Only used to look up a contract excerpt; a miss simply means the pack has no excerpt.
+    """
+    env = os.environ.get("KEEL_WORKSPACE", "").strip()
+    if env and os.path.isdir(env):
+        return env
+    cwd = os.getcwd()
+    if os.path.isdir(os.path.join(cwd, ".keel")) or os.path.isdir(os.path.join(cwd, "contracts")):
+        return cwd
+    return None
 
 
 def explain_violation(
@@ -55,9 +71,9 @@ def explain_violation(
     if violation.get("kind") != "violation":
         raise AIError(f"event {seq} is a '{violation.get('kind')}' event, not a violation", status=400, code="bad_request")
 
-    model = resolve_contract_model(
-        violation.get("service"), contract=contract, workspace=workspace if workspace is not None else run.get("workspace")
-    )
+    if workspace is None:
+        workspace = run.get("workspace") or _implicit_workspace()
+    model = resolve_contract_model(violation.get("service"), contract=contract, workspace=workspace)
     kwargs = {"window_ms": window_ms} if window_ms else {}
     try:
         pack = build_evidence_pack(run, list(events), seq, contract_model=model, **kwargs)

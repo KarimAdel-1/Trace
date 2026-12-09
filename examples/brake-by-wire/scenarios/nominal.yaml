@@ -1,0 +1,21 @@
+# Baseline: all four components real, no load. Every contract holds.
+scenario: nominal
+description: All components real, no load; every message meets its contract
+contracts: [radar_fusion, brake_ctrl]
+duration_ms: 5000
+trace: false
+launch:
+  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/keel/fusion,     args: []}
+  - {component: radar,      path: /tmp/keel/radar,      args: []}
+stubs: []
+faults: []
+marks:
+  - {at_ms: 0, label: "nominal operation"}
+expect:
+  - {no_violation: timing.reply_within, message: "*"}
+  - {no_violation: field.range,         message: "*"}
+  - {no_violation: protocol.order,      message: "*"}
+  - {no_violation: prio.min,            message: BRAKE_REQ}
+  - {max_latency_us: 5000, message: BRAKE_REQ}
+  - {max_latency_us: 2000, message: RADAR_FRAME}

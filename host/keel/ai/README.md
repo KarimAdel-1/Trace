@@ -27,6 +27,6 @@ Claude helps with two jobs. It never decides a verdict.
   - component, mark, fault and run boundary events
   - component priorities: from the launch config, from spawn and as observed on sends
   - exact latency statistics
-  - the relevant contract excerpt
+  - the relevant contract excerpt. It comes from `contract=`, from `workspace=`, from `run["workspace"]` or from `KEEL_WORKSPACE`, or from the cwd if it looks like a workspace. If none of these is found, the excerpt is left out.
 - **Validation.** Citations outside the pack are dropped. Hypotheses left with no valid citation become `low` and are marked `uncited: true`. Facts with no valid citation are removed. Inline `[#n]` references outside the pack are rewritten to `[#n not in evidence]`. The counts are reported under `validation`.
 - **Disclaimer.** Every explanation carries `AI-generated hypothesis. Verify against the cited evidence.`

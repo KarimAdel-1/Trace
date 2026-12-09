@@ -1,0 +1,17 @@
+# Planted defect: with --skip-init, fusion sends BRAKE_REQ before BRAKE_INIT, which the
+# brake_ctrl protocol (idle --BRAKE_INIT--> armed) forbids.
+# Expected outcome: FAIL (protocol.order on BRAKE_REQ).
+scenario: protocol_skip_init
+description: fusion --skip-init sends BRAKE_REQ while brake_ctrl is still idle
+contracts: [radar_fusion, brake_ctrl]
+duration_ms: 3000
+trace: false
+launch:
+  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/keel/fusion,     args: ["--skip-init"]}
+  - {component: radar,      path: /tmp/keel/radar,      args: []}
+stubs: []
+faults: []
+marks: []
+expect:
+  - {no_violation: protocol.order, message: "*"}

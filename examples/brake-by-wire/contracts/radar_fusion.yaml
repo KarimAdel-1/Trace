@@ -1,0 +1,26 @@
+# Sensor-fusion input interface (fictional brake-by-wire demo, see docs/ARCHITECTURE.md s.5).
+# Served by the `fusion` process. `radar` sends RADAR_FRAME at 50 Hz and a SENSOR_TICK pulse at 100 Hz.
+contract: radar_fusion
+version: 1
+service: keel_demo/fusion
+description: Radar frames and sensor tick into sensor fusion
+messages:
+  - id: RADAR_FRAME
+    type: 0x1001
+    size: 16                      # 0:u16 type, 2:u16 pad, 4:u32 seq, 8:f32 range_m, 12:f32 closing_mps
+    reply: RADAR_ACK
+    reply_within_us: 2000
+    fields:
+      - {name: seq,         offset: 4,  type: u32, monotonic: true}
+      - {name: range_m,     offset: 8,  type: f32, range: [0.0, 300.0]}
+      - {name: closing_mps, offset: 12, type: f32, range: [-100.0, 100.0]}
+replies:
+  - id: RADAR_ACK
+    type: 0x1081
+    size: 8
+    fields:
+      - {name: status, offset: 2, type: u16, oneof: [0, 1]}
+      - {name: seq,    offset: 4, type: u32}
+    stub: {status: 0, seq: "$request.seq"}
+pulses:
+  - {id: SENSOR_TICK, code: 1, period_us: 10000, jitter_us: 2000}

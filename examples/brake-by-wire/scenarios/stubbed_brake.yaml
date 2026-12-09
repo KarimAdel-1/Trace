@@ -1,0 +1,19 @@
+# Integration before the component exists: brake_ctrl is not launched. The agent serves
+# keel_demo/brake_ctrl itself and replies exactly as the contract's stub says
+# (BRAKE_ACK status 0, seq copied from the request). fusion and radar are real.
+# Expected outcome: PASS.
+scenario: stubbed_brake
+description: brake_ctrl does not exist yet; the agent stubs it from its contract
+contracts: [radar_fusion, brake_ctrl]
+duration_ms: 5000
+trace: false
+launch:
+  - {component: fusion, path: /tmp/keel/fusion, args: []}
+  - {component: radar,  path: /tmp/keel/radar,  args: []}
+stubs: [keel_demo/brake_ctrl]
+faults: []
+marks: []
+expect:
+  - {no_violation: protocol.order,      message: "*"}
+  - {no_violation: field.range,         message: BRAKE_REQ}
+  - {no_violation: timing.reply_within, message: BRAKE_REQ}
