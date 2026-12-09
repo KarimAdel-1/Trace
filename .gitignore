@@ -1,0 +1,28 @@
+# build output
+target/build/
+*.o
+*.so
+*.a
+*.exe
+*.obj
+*.pdb
+
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+.pytest_cache/
+dist/
+build/
+
+# node
+studio/node_modules/
+studio/dist/
+
+# keel workspace runtime data
+.keel/
+
+# secrets
+.env
+*.key
