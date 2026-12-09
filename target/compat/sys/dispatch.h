@@ -16,7 +16,6 @@ typedef struct _name_attach {
     int         zero[2];
 } name_attach_t;
 
-#define NAME_FLAG_ATTACH_GLOBAL  0x00000002
 #define NAME_FLAG_DETACH_SAVEDPP 0x00000001
 
 extern name_attach_t *name_attach(dispatch_t *dpp, const char *path, unsigned flags);

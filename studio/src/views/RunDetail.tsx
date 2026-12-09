@@ -5,7 +5,7 @@ import { Radio, TriangleAlert } from 'lucide-react';
 import { useApi } from '../lib/hooks';
 import { useApp } from '../lib/appContext';
 import { RunModel } from '../lib/runModel';
-import { fmtDateTime, fmtDuration, plural } from '../lib/format';
+import { fmtDateTime, fmtDuration, fmtEndReason, plural } from '../lib/format';
 import { href } from '../lib/router';
 import { ErrorState, LoadingRows } from '../components/ui';
 import { RunView } from '../viz/RunView';
@@ -33,7 +33,7 @@ export function RunDetailPage({ runId }: { runId: string }) {
   const subtitle = [
     run.run_id,
     run.started_at ? fmtDateTime(run.started_at) : null,
-    model.runEnd ? `${fmtDuration(model.endNs, 3)} · ended (${model.runEnd.reason})` : active ? 'in progress' : 'no run_end recorded',
+    model.runEnd ? `${fmtDuration(model.endNs, 3)} · ${fmtEndReason(model.runEnd.reason)}` : active ? 'in progress' : 'no run_end recorded',
     targetInfo ? `${targetInfo.os ?? ''} ${targetInfo.release ?? ''} ${targetInfo.arch ?? ''}`.trim() : run.target,
     plural(model.events.length, 'event'),
   ].filter(Boolean).join(' · ');
@@ -46,7 +46,7 @@ export function RunDetailPage({ runId }: { runId: string }) {
           <a className="btn btn-sm btn-primary" href={href({ name: 'run', runId })}><Radio size={13} /> Watch live</a>
         ) : (
           <RunActions runId={runId} scenario={run.scenario} target={run.target} failed={d.verdict?.passed === false}
-            traceAvailable={Boolean(d.trace_available)} finished={run.finished_at !== null} />
+            traceAvailable={Boolean(d.trace_available)} finished={run.finished_at !== null} simulated={run.simulated} />
         )} />
 
       {d.error && (

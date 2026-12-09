@@ -9,7 +9,7 @@ import { useApp } from '../lib/appContext';
 import { defaultTarget } from '../lib/actions';
 import { navigate } from '../lib/router';
 import { useRunStream } from '../lib/runStream';
-import { fmtDuration } from '../lib/format';
+import { fmtDuration, fmtEndReason } from '../lib/format';
 import { EmptyState, Kbd, LoadingRows, SimBadge, useToast } from '../components/ui';
 import { RunView } from '../viz/RunView';
 import { ExpectationList, VerdictBanner } from '../viz/Verdict';
@@ -103,7 +103,7 @@ export function RunPage({ runId, initialScenario }: { runId?: string; initialSce
 
   const subtitle = useMemo(() => {
     if (!runId) return null;
-    const parts = [runId, model.runEnd ? `ended (${model.runEnd.reason})` : live ? 'streaming' : '',
+    const parts = [runId, model.runEnd ? fmtEndReason(model.runEnd.reason) : live ? 'streaming' : '',
       fmtDuration(model.endNs, 3)];
     return parts.filter(Boolean).join(' · ');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -173,7 +173,7 @@ export function RunPage({ runId, initialScenario }: { runId?: string; initialSce
                 running={!detail && !stream.error}
                 actions={detail ? (
                   <RunActions runId={runId} scenario={detail.run.scenario} target={detail.run.target}
-                    failed={verdict?.passed === false} traceAvailable={Boolean(detail.trace_available)} finished />
+                    failed={verdict?.passed === false} traceAvailable={Boolean(detail.trace_available)} finished simulated={simulated} />
                 ) : undefined} />
               {verdict && verdict.expectations.length > 0 && (
                 <section className="panel" style={{ flex: 'none', maxHeight: 180, overflow: 'auto' }} aria-label="Expectations">
@@ -183,7 +183,7 @@ export function RunPage({ runId, initialScenario }: { runId?: string; initialSce
             </>
           )}
           <RunView model={model} version={version} runId={runId} live={live} durationMs={durationMs}
-            aiEnabled={Boolean(status?.ai_enabled) && !live} aiModel={status?.ai_model ?? null} selectRequest={selectRequest} />
+            aiEnabled={Boolean(status?.ai_enabled)} aiModel={status?.ai_model ?? null} selectRequest={selectRequest} />
         </>
       )}
     </div>

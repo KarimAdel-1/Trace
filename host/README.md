@@ -117,6 +117,21 @@ against the contract deadline) and an inline SVG latency chart, the run timeline
 log (collapsed; evidence links open it). Simulated runs carry a SIMULATED banner and watermark. AI
 output, when present, sits in its own section titled "AI-generated hypothesis — not evidence".
 
+## Robustness and security notes
+
+- `keel serve` binds 127.0.0.1 and refuses non-loopback `Host` headers (DNS rebinding). Binding
+  any other address prints a warning: there is no authentication.
+- State-changing requests (POST/PUT/DELETE) carrying a foreign `Origin` are refused (CSRF); the
+  Studio itself, the Vite dev server and non-browser clients (no `Origin`) are allowed.
+- `GET /api/runs/{id}?since=<seq>&limit=<n>` pages through the events of a big run; the reply
+  then carries `next_since` (null on the last page). Without the parameters all events are returned.
+- Agent events are shape-checked on ingestion (`keel/events.py`): a field of the wrong type is
+  neutralised and named in the event's `malformed` list; an event without an integer `seq` is
+  dropped and the run's verdict fails ("evidence is incomplete"). A disconnect, a non-JSON line or a
+  missing `run_end` ends the run with an error verdict; it is never left running.
+- YAML is composed with PyYAML's `SafeLoader`; alias expansion is capped (200k values) and deep
+  nesting is a diagnostic, so a hostile contract cannot hang the compiler.
+
 ## Tests
 
 ```

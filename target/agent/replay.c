@@ -46,7 +46,11 @@ static int32_t self_prio(void)
     int policy;
     if (pthread_getschedparam(pthread_self(), &policy, &sp) != 0)
         return -1;
+#if defined(__QNX__) && !defined(KEEL_COMPAT_SYNTAX_ONLY)
+    return (int32_t)sp.sched_curpriority;    /* what MsgSend transmits, as in the shim */
+#else
     return (int32_t)sp.sched_priority;
+#endif
 }
 
 static void record(uint32_t kind, uint64_t t, uint64_t corr, const char *service,

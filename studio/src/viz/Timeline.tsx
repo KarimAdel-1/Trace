@@ -215,6 +215,22 @@ export function Timeline(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, t0, t1, W]);
 
+  const guides = useMemo(() => {
+    const seen = new Set<number>();
+    let err = '';
+    let warn = '';
+    for (const vv of visViolations) {
+      const px = Math.round(x(vv.t_ns));
+      const col = Math.round(px / 3) * (vv.severity === 'warning' ? -1 : 1);
+      if (seen.has(col)) continue;
+      seen.add(col);
+      const seg = `M${px} ${lanesTop}V${H - MINI_H - 4}`;
+      if (vv.severity === 'warning') warn += seg; else err += seg;
+    }
+    return { err, warn, n: seen.size };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visViolations, lanesTop, H]);
+
   // ---------------------------------------------------------------- selection overlay
   const selected = selectedSeq !== null ? model.bySeq.get(selectedSeq) : undefined;
   const evidenceSet = useMemo(() => {
@@ -368,10 +384,27 @@ export function Timeline(props: Props) {
     const bw = plotW / bins;
     counts.forEach((c, i) => {
       if (!c) return;
-      const h = (c / max) * (MINI_H - 10);
+      const h = (c / max) * (MINI_H - 15);
       d += `M${(LABEL_W + i * bw).toFixed(1)} ${(H - 4).toFixed(1)}h${Math.max(1, bw - 0.8).toFixed(1)}v${(-h).toFixed(1)}h${(-Math.max(1, bw - 0.8)).toFixed(1)}z`;
     });
     return d;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, plotW, H, full.t1]);
+
+  const miniMarks = useMemo(() => {
+    const top = H - MINI_H + 3;
+    const cols = new Set<string>();
+    const out = { err: '', warn: '', fault: '' };
+    const add = (t: number, k: keyof typeof out) => {
+      const px = Math.round(miniX(t));
+      const key = `${k}${px}`;
+      if (cols.has(key)) return;
+      cols.add(key);
+      out[k] += `M${px} ${top}v7`;
+    };
+    for (const vv of model.violations) add(vv.t_ns, vv.severity === 'warning' ? 'warn' : 'err');
+    for (const f of model.faults) add(f.t_ns, 'fault');
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, plotW, H, full.t1]);
 
@@ -448,9 +481,10 @@ export function Timeline(props: Props) {
           {model.faults.filter((f) => f.t_ns >= t0 && f.t_ns <= t1).map((f) => (
             <line key={`fl${f.seq}`} x1={x(f.t_ns)} x2={x(f.t_ns)} y1={lanesTop} y2={miniTop - 4} stroke="var(--fault)" strokeDasharray="4 3" opacity={0.7} />
           ))}
-          {visViolations.map((vv) => (
-            <line key={`vl${vv.seq}`} x1={x(vv.t_ns)} x2={x(vv.t_ns)} y1={lanesTop} y2={miniTop - 4} stroke={vv.severity === 'warning' ? 'var(--warn)' : 'var(--fail)'} opacity={0.22} />
-          ))}
+          {/* violation guide lines: one per 3 px column in a single path, fainter when dense so a
+              run where every request violates reads as a pattern instead of a red wall */}
+          <path d={guides.err} stroke="var(--fail)" opacity={guides.n > 80 ? 0.1 : 0.22} />
+          <path d={guides.warn} stroke="var(--warn)" opacity={guides.n > 80 ? 0.1 : 0.22} />
 
           {/* bulk traffic */}
           <path d={geo.bands} fill="var(--accent)" opacity={0.28} />
@@ -551,16 +585,21 @@ export function Timeline(props: Props) {
         <line x1={0} x2={W} y1={miniTop} y2={miniTop} stroke="var(--border)" />
         <text x={12} y={miniTop + 19} fill="var(--text-4)" fontSize={10} fontFamily="var(--mono)" letterSpacing="0.08em">OVERVIEW</text>
         <path d={histogram} fill="var(--text-4)" opacity={0.6} />
-        {model.violations.map((vv) => (
-          <line key={`mv${vv.seq}`} x1={miniX(vv.t_ns)} x2={miniX(vv.t_ns)} y1={miniTop + 3} y2={H - 3} stroke={vv.severity === 'warning' ? 'var(--warn)' : 'var(--fail)'} strokeWidth={1.5} />
-        ))}
-        {model.faults.map((f) => (
-          <line key={`mfa${f.seq}`} x1={miniX(f.t_ns)} x2={miniX(f.t_ns)} y1={miniTop + 3} y2={H - 3} stroke="var(--fault)" strokeWidth={1.5} />
-        ))}
+        {/* violations and faults as ticks in a thin strip above the traffic histogram, one per
+            pixel column, so the histogram and the view window stay readable on dense runs */}
+        <path d={miniMarks.err} stroke="var(--fail)" strokeWidth={1.5} />
+        <path d={miniMarks.warn} stroke="var(--warn)" strokeWidth={1.5} />
+        <path d={miniMarks.fault} stroke="var(--fault)" strokeWidth={1.5} />
         {live && <line x1={miniX(model.endNs)} x2={miniX(model.endNs)} y1={miniTop} y2={H} stroke="var(--accent)" strokeWidth={1.5} />}
+        {!isFit && (
+          <>
+            <rect x={LABEL_W} y={miniTop + 1} width={Math.max(0, miniX(t0) - LABEL_W)} height={MINI_H - 1} fill="var(--bg)" opacity={0.55} pointerEvents="none" />
+            <rect x={miniX(t1)} y={miniTop + 1} width={Math.max(0, LABEL_W + plotW - miniX(t1))} height={MINI_H - 1} fill="var(--bg)" opacity={0.55} pointerEvents="none" />
+          </>
+        )}
         <rect
-          x={miniX(t0)} y={miniTop + 2} width={Math.max(3, miniX(t1) - miniX(t0))} height={MINI_H - 4} rx={3}
-          fill="var(--accent-weak)" stroke="var(--accent-line)"
+          x={miniX(t0)} y={miniTop + 2} width={Math.max(4, miniX(t1) - miniX(t0))} height={MINI_H - 4} rx={3}
+          fill="var(--accent-weak)" stroke="var(--accent)" strokeWidth={isFit ? 1 : 1.5} opacity={isFit ? 0.6 : 1}
         />
       </svg>
 

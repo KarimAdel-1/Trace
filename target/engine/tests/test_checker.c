@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1010,6 +1011,100 @@ static void chk_stats(void)
     teardown();
 }
 
+/* Regressions found by tests/fuzz/fuzz_engine.c. */
+
+/* A component name that fills keel_endpoint.comp without a NUL must not be read past its
+ * array (it used to run on into pid/tid in the prio.min message). */
+static void chk_unterminated_comp(void)
+{
+    unsigned char b[16];
+    keel_observation o;
+    const keel_event *v;
+    char want[192];
+    if (!setup()) return;
+    arm();
+    memset(b, 0, sizeof b);
+    put_u16(b, 0x2001);
+    put_u32(b + 4, 1);
+    o = obs_make(KEEL_OBS_SEND, BRAKE, 7, MS(1), b, sizeof b);
+    memset(o.src.comp, 'Z', sizeof o.src.comp);
+    o.src.pid = 0x5A5A5A5A;
+    o.src.tid = 0x5A5A5A5A;
+    o.src.prio = 3;
+    keel_checker_observe(K, &o);
+    v = cap_find_rule(&CAP, "prio.min");
+    CHECK(v != NULL);
+    if (v) {
+        memset(want, 'Z', KEEL_NAME_MAX - 1);
+        strcpy(want + KEEL_NAME_MAX - 1, " sent BRAKE_REQ at priority 3; contract requires at least 15");
+        CHECK_STR(v->message, want);
+        CHECK_INT(strlen(cap_last_kind(&CAP, KEEL_EV_MSG)->src.comp), KEEL_NAME_MAX - 1);
+    }
+    teardown();
+}
+
+/* errno INT32_MIN: negating it overflowed a 32-bit long (undefined behaviour on Windows). */
+static void chk_errno_int32_min(void)
+{
+    keel_observation o;
+    const keel_event *v;
+    if (!setup()) return;
+    o = obs_make(KEEL_OBS_ERROR, BRAKE, 5, MS(1), NULL, 0);
+    o.status = INT32_MIN;
+    keel_checker_observe(K, &o);
+    v = cap_find_rule(&CAP, "transport.error");
+    CHECK(v != NULL);
+    if (v)
+        CHECK_STR(v->observed, "errno 2147483648");
+    teardown();
+}
+
+/* Timestamps near UINT64_MAX: the no_reply deadline saturates instead of wrapping (a wrapped
+ * deadline fired on the next tick, stamped before its own request), and latencies / pulse
+ * intervals beyond INT64_MAX clamp instead of turning negative (null latency, bogus late). */
+static void chk_time_saturation(void)
+{
+    keel_observation o;
+    const keel_event *v;
+    uint64_t m;
+    if (!setup()) return;
+    m = send_init(1, UINT64_MAX - 1000, 1);
+    keel_checker_tick(K, 1000);
+    keel_checker_tick(K, UINT64_MAX - 1);
+    CHECK_INT(cap_count_rule(&CAP, "timing.no_reply"), 0);
+    keel_checker_tick(K, UINT64_MAX);
+    v = cap_find_rule(&CAP, "timing.no_reply");
+    CHECK(v != NULL);
+    if (v) {
+        CHECK(v->t_ns == UINT64_MAX);
+        CHECK_INT(v->evidence[0], m);
+    }
+
+    cap_reset(&CAP);
+    send_init(2, 5, 1);
+    reply_ack(2, UINT64_MAX, 0, 0);
+    CHECK(cap_last_kind(&CAP, KEEL_EV_REPLY)->latency_ns == INT64_MAX);
+    CHECK(cap_find_rule(&CAP, "timing.reply_within") != NULL);
+    CHECK(keel_checker_max_latency(K, BRAKE, "BRAKE_INIT") == INT64_MAX);
+
+    cap_reset(&CAP);
+    o = obs_make(KEEL_OBS_PULSE, FUSION, 0, 0, NULL, 0);
+    o.pulse_code = 1;
+    keel_checker_observe(K, &o);
+    o.t_ns = UINT64_MAX;
+    keel_checker_observe(K, &o);
+    CHECK(cap_last_kind(&CAP, KEEL_EV_PULSE)->interval_ns == INT64_MAX);
+    o.t_ns = UINT64_MAX - 20000000u;               /* time went backwards: interval 0 */
+    keel_checker_observe(K, &o);
+    CHECK(cap_last_kind(&CAP, KEEL_EV_PULSE)->interval_ns == 0);
+    keel_checker_tick(K, UINT64_MAX);
+    v = cap_find_rule(&CAP, "pulse.missing");
+    CHECK(v != NULL);
+    if (v)
+        CHECK(v->t_ns == UINT64_MAX - 20000000u + 12000000u);
+    teardown();
+}
+
 void suite_checker(void)
 {
     RUN(chk_happy_path);
@@ -1035,4 +1130,7 @@ void suite_checker(void)
     RUN(chk_seq_space);
     RUN(chk_null_contracts_and_emitter);
     RUN(chk_stats);
+    RUN(chk_unterminated_comp);
+    RUN(chk_errno_int32_min);
+    RUN(chk_time_saturation);
 }

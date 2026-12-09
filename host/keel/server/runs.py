@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from keel import runner
 from keel.client import parse_target
@@ -21,6 +22,31 @@ from keel.workspace import Workspace
 log = logging.getLogger("keel.server")
 
 SIM_TARGET = "sim"
+ORPHAN_GRACE_S = runner.ABORT_GRACE_S + 15.0
+
+
+def is_orphaned(run: dict, now: float | None = None) -> bool:
+    """True for an unfinished run that no process can still be executing.
+
+    A run that is not active in this server may still be live in another process sharing the
+    store (``keel run`` while ``keel serve`` watches).  Every runner gives up ``ABORT_GRACE_S``
+    after the scenario duration, so an unfinished run older than ``started_at + duration +
+    grace`` was abandoned (host crashed or was killed mid-run).
+    """
+    if run.get("finished_at"):
+        return False
+    try:
+        started = datetime.fromisoformat(str(run.get("started_at")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return True
+    duration_s = 0.0
+    try:
+        from keel.scenario import compile_scenario
+        model = compile_scenario(run.get("scenario_yaml") or "").model or {}
+        duration_s = float(model.get("duration_ms") or 0) / 1000.0
+    except Exception:
+        pass
+    return (time.time() if now is None else now) > started + duration_s + ORPHAN_GRACE_S
 
 
 class RunRejected(Exception):
@@ -42,6 +68,7 @@ class ActiveRun:
     thread: threading.Thread | None = None
     started: float = field(default_factory=time.monotonic)
     error: str | None = None
+    key: tuple | None = None          # normalised (host, port) of a real target; None for sim
 
 
 class RunManager:
@@ -62,17 +89,21 @@ class RunManager:
             raise RunRejected(400, f"scenario '{scenario_name}' does not compile"
                                    + (f": {first.message}" if first else ""), diagnostics=diags)
         target = (target or SIM_TARGET).strip()
+        key = None
         if target != SIM_TARGET:
             try:
-                parse_target(target)
+                host, port = parse_target(target)
             except ValueError as exc:
                 raise RunRejected(400, str(exc)) from None
+            # "localhost:7878", "LOCALHOST" and "127.0.0.1:7878" are the same agent.
+            host = host.lower()
+            key = ("127.0.0.1" if host in ("localhost", "::1") else host, port)
 
         run_id = runner.new_run_id(scenario_name)
-        run = ActiveRun(run_id=run_id, scenario=scenario_name, target=target)
+        run = ActiveRun(run_id=run_id, scenario=scenario_name, target=target, key=key)
         with self._lock:
-            if target != SIM_TARGET:
-                busy = next((r for r in self._active.values() if r.target == target), None)
+            if key is not None:
+                busy = next((r for r in self._active.values() if r.key == key), None)
                 if busy is not None:
                     raise RunRejected(409, f"target {target} is busy with run {busy.run_id}",
                                       run_id=busy.run_id)

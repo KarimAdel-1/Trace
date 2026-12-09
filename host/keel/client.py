@@ -237,6 +237,10 @@ class AgentClient:
                 if ev.get("kind") == "run_end":
                     return
             while True:
+                # _fill() only checks the deadline when it has to wait for bytes: an agent that
+                # never stops talking (and never sends run_end) must still hit the deadline.
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise AgentError("timed out waiting for run_end from the agent")
                 obj = self._read_obj(deadline)
                 if obj.get("kind") == "ack":
                     if not self._is_owed(obj):

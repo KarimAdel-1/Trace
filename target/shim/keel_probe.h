@@ -53,8 +53,8 @@ long keel_probe_MsgSendvs(int coid, const iov_t *siov, size_t sparts, void *rmsg
 long keel_probe_MsgSendvs_r(int coid, const iov_t *siov, size_t sparts, void *rmsg, size_t rbytes);
 long keel_probe_MsgSendvsnc(int coid, const iov_t *siov, size_t sparts, void *rmsg, size_t rbytes);
 long keel_probe_MsgSendvsnc_r(int coid, const iov_t *siov, size_t sparts, void *rmsg, size_t rbytes);
-int  keel_probe_MsgSendPulse(int coid, int priority, int code, int value);
-int  keel_probe_MsgSendPulse_r(int coid, int priority, int code, int value);
+int  keel_probe_MsgSendPulse(int coid, int priority, int code, long value);
+int  keel_probe_MsgSendPulse_r(int coid, int priority, int code, long value);
 rcvid_t keel_probe_MsgReceive(int chid, void *msg, size_t bytes, struct _msg_info *info);
 rcvid_t keel_probe_MsgReceive_r(int chid, void *msg, size_t bytes, struct _msg_info *info);
 rcvid_t keel_probe_MsgReceivev(int chid, const iov_t *riov, size_t rparts, struct _msg_info *info);

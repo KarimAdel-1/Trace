@@ -17,7 +17,6 @@
 #include <sys/dispatch.h>
 #include <sys/iomsg.h>
 #include <sys/neutrino.h>
-#include <sys/netmgr.h>
 
 #include "agent.h"
 
@@ -89,7 +88,9 @@ int registry_start(void)
                   "process have PROCMGR_AID_PATHSPACE?)", KEEL_AGENT_SERVICE, strerror(errno));
         return -1;
     }
-    g_self_coid = ConnectAttach(ND_LOCAL_NODE, 0, g_attach->chid, _NTO_SIDE_CHANNEL, 0);
+    /* SDP 8.0 documents the first argument as "reserved, set to zero" (Qnet is gone), so
+     * pass 0 rather than ND_LOCAL_NODE from <sys/netmgr.h>, which 8.0 may not ship. */
+    g_self_coid = ConnectAttach(0, 0, g_attach->chid, _NTO_SIDE_CHANNEL, 0);
     if (pthread_create(&g_thread, NULL, registry_main, NULL) != 0) {
         name_detach(g_attach, 0);
         g_attach = NULL;

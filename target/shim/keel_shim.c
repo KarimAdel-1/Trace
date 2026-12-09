@@ -72,7 +72,8 @@ static struct {
     int               debug;
 } g;
 
-static __thread int t_guard;       /* >0 while this thread is inside a wrapper */
+/* C11 thread_local, as the QNX 8.0 System Architecture guide recommends over __thread. */
+static _Thread_local int t_guard;  /* >0 while this thread is inside a wrapper */
 
 typedef struct {
     int     key;                   /* coid + 1; 0 = free (atomic) */
@@ -160,7 +161,7 @@ typedef long    (*send_bb_fn)(int, const void *, size_t, void *, size_t);
 typedef long    (*send_vv_fn)(int, const iov_t *, size_t, const iov_t *, size_t);
 typedef long    (*send_bv_fn)(int, const void *, size_t, const iov_t *, size_t);
 typedef long    (*send_vb_fn)(int, const iov_t *, size_t, void *, size_t);
-typedef int     (*pulse_fn)(int, int, int, int);
+typedef int     (*pulse_fn)(int, int, int, long);   /* 8.0: value is long */
 typedef rcvid_t (*recv_fn)(int, void *, size_t, struct _msg_info *);
 typedef rcvid_t (*recvv_fn)(int, const iov_t *, size_t, struct _msg_info *);
 typedef int     (*recvpulse_fn)(int, void *, size_t, struct _msg_info *);
@@ -289,8 +290,8 @@ static void conn_add(int coid, const char *service, int32_t server_pid)
             slot = i;
     }
     if (slot >= 0) {
-        int was_free = __atomic_load_n(&g_conns[slot].key, __ATOMIC_RELAXED) == 0;
-        __atomic_store_n(&g_conns[slot].key, 0, __ATOMIC_RELEASE);
+        /* Exchange, not load+store: conn_remove() runs without the lock. */
+        int was_free = __atomic_exchange_n(&g_conns[slot].key, 0, __ATOMIC_ACQ_REL) == 0;
         copy_str(g_conns[slot].service, service, sizeof g_conns[slot].service);
         g_conns[slot].server_pid = server_pid;
         __atomic_store_n(&g_conns[slot].key, coid + 1, __ATOMIC_RELEASE);
@@ -302,18 +303,20 @@ static void conn_add(int coid, const char *service, int32_t server_pid)
     pthread_mutex_unlock(&g_table_lock);
 }
 
+/* Lock-free on purpose: it runs from close()/ConnectDetach()/name_close(), which may be
+ * called from a signal handler or from a fork() child whose copy of g_table_lock was held
+ * by another thread at fork time. Taking the mutex there could deadlock the component. */
 static void conn_remove(int coid)
 {
-    int i;
+    int i, key = coid + 1;
     if (coid < 0 || __atomic_load_n(&g_nconns, __ATOMIC_ACQUIRE) == 0)
         return;
-    pthread_mutex_lock(&g_table_lock);
-    for (i = 0; i < SHIM_COID_MAX; i++)
-        if (__atomic_load_n(&g_conns[i].key, __ATOMIC_RELAXED) == coid + 1) {
-            __atomic_store_n(&g_conns[i].key, 0, __ATOMIC_RELEASE);
+    for (i = 0; i < SHIM_COID_MAX; i++) {
+        int k = key;
+        if (__atomic_compare_exchange_n(&g_conns[i].key, &k, 0, 0, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_RELAXED))
             __atomic_sub_fetch(&g_nconns, 1, __ATOMIC_RELEASE);
-        }
-    pthread_mutex_unlock(&g_table_lock);
+    }
 }
 
 static int chan_find(int chid)
@@ -579,8 +582,11 @@ static long traced_send(send_call *c, const shim_conn *cn)
         }
     }
 
-    /* The SEND timestamp is taken before any injected delay: the contract deadline runs
-     * from the moment the application called MsgSend. */
+    /* Re-stamp after the bookkeeping above (SchedGet for the priority, fault evaluation,
+     * the corrupt copy) so the shim's own cost is not charged to the server's latency.
+     * The SEND timestamp is still taken before any injected delay: the contract deadline
+     * runs from the moment the application called MsgSend. */
+    t0 = keel_mono_ns();
     record_send(&sc, cn, corr, t0, total, prio);
 
     if (plan.delay_ns > 0)
@@ -689,7 +695,7 @@ SEND_VB(MsgSendvsnc_r, 1, 1)
 
 /* ------------------------------------------------------------------ client: pulses */
 
-static int call_real_pulse(int conv_r, int coid, int priority, int code, int value)
+static int call_real_pulse(int conv_r, int coid, int priority, int code, long value)
 {
     void *fn = conv_r ? REAL_PTR(MsgSendPulse_r)
                       : REAL_PTR(MsgSendPulse);
@@ -702,7 +708,7 @@ static int call_real_pulse(int conv_r, int coid, int priority, int code, int val
     return ((pulse_fn)fn)(coid, priority, code, value);
 }
 
-static void record_pulse_sent(const shim_conn *cn, int priority, int code, int value)
+static void record_pulse_sent(const shim_conn *cn, int priority, int code, long value)
 {
     uint64_t pos;
     keel_ring_record *r = rec_begin(KEEL_REC_PULSE, &pos);
@@ -713,11 +719,11 @@ static void record_pulse_sent(const shim_conn *cn, int priority, int code, int v
     set_self(&r->src, priority >= 0 ? priority : current_prio());
     r->dst.pid = cn->server_pid;
     r->pulse_code = code;
-    r->pulse_value = value;
+    r->pulse_value = (int32_t)value;            /* ring keeps the low 32 bits */
     keel_ring_commit(g.ring, pos);
 }
 
-static int shim_pulse(int conv_r, int coid, int priority, int code, int value)
+static int shim_pulse(int conv_r, int coid, int priority, int code, long value)
 {
     const shim_conn *cn;
     keel_fault_plan plan;
@@ -734,7 +740,7 @@ static int shim_pulse(int conv_r, int coid, int priority, int code, int value)
     if (plan.napplied > 0)
         emit_fault_records(&plan, cn->service, corr, t0);
     for (i = 0; i < plan.ncorrupt; i++)
-        value = (int)g.faults->faults[plan.corrupt[i]].value_i;   /* corrupt the pulse value */
+        value = (long)g.faults->faults[plan.corrupt[i]].value_i;  /* corrupt the pulse value */
     if (plan.delay_ns > 0)
         keel_sleep_until(t0 + plan.delay_ns);
     if (plan.drop) {
@@ -755,12 +761,12 @@ static int shim_pulse(int conv_r, int coid, int priority, int code, int value)
     return rc;
 }
 
-KEEL_EXPORT int SHIM_NAME(MsgSendPulse)(int coid, int priority, int code, int value)
+KEEL_EXPORT int SHIM_NAME(MsgSendPulse)(int coid, int priority, int code, long value)
 {
     return shim_pulse(0, coid, priority, code, value);
 }
 
-KEEL_EXPORT int SHIM_NAME(MsgSendPulse_r)(int coid, int priority, int code, int value)
+KEEL_EXPORT int SHIM_NAME(MsgSendPulse_r)(int coid, int priority, int code, long value)
 {
     return shim_pulse(1, coid, priority, code, value);
 }
@@ -1163,7 +1169,10 @@ KEEL_EXPORT int SHIM_NAME(ConnectDetach)(int coid)
 KEEL_EXPORT int SHIM_NAME(close)(int fd)
 {
     int_fn fn = REAL_FN(int_fn, close);
-    conn_remove(fd);
+    /* name_open() returns side-channel coids (_NTO_SIDE_CHANNEL and up); an ordinary file
+     * descriptor can never be one we track, so the hot path does no table work at all. */
+    if (fd >= _NTO_SIDE_CHANNEL)
+        conn_remove(fd);
     if (fn == NULL) {
         errno = ENOSYS;
         return -1;
@@ -1279,6 +1288,29 @@ static void unmap_all(void)
     }
 }
 
+/* Resolve every real symbol up front, in the constructor, so a wrapper normally never
+ * calls dlsym() itself (dlsym is not async-signal-safe, and a wrapper may run in a
+ * signal handler, e.g. MsgSendPulse). The lazy path in resolve() remains for wrappers
+ * that run before this constructor (from another library's constructor). */
+static void resolve_all(void)
+{
+#ifndef KEEL_PROBE_STATIC
+    int i;
+    for (i = 0; i < 16; i++)
+        (void)SEND_PTR(i);
+    (void)REAL_PTR(MsgSendPulse);   (void)REAL_PTR(MsgSendPulse_r);
+    (void)REAL_PTR(MsgReceive);     (void)REAL_PTR(MsgReceive_r);
+    (void)REAL_PTR(MsgReceivev);    (void)REAL_PTR(MsgReceivev_r);
+    (void)REAL_PTR(MsgReceivePulse); (void)REAL_PTR(MsgReceivePulse_r);
+    (void)REAL_PTR(MsgReply);       (void)REAL_PTR(MsgReply_r);
+    (void)REAL_PTR(MsgReplyv);      (void)REAL_PTR(MsgReplyv_r);
+    (void)REAL_PTR(MsgError);       (void)REAL_PTR(MsgError_r);
+    (void)REAL_PTR(name_attach);    (void)REAL_PTR(name_detach);
+    (void)REAL_PTR(name_open);      (void)REAL_PTR(name_close);
+    (void)REAL_PTR(ConnectDetach);  (void)REAL_PTR(close);
+#endif
+}
+
 static void atfork_child(void)
 {
     /* The child shares our ring mapping but has another pid: it must not record. */
@@ -1290,6 +1322,7 @@ __attribute__((constructor)) static void keel_shim_init(void)
     const char *comp = getenv("KEEL_COMP");
 
     t_guard++;
+    resolve_all();
     g.pid = (int32_t)getpid();
     g.debug = getenv("KEEL_SHIM_DEBUG") != NULL;
     g.state = SHIM_PASSTHROUGH;

@@ -18,7 +18,7 @@ import keel
 from keel.contracts import compile_yaml
 from keel.workspace import Workspace, WorkspaceError
 
-from .runs import SIM_TARGET, RunManager, RunRejected
+from .runs import SIM_TARGET, RunManager, RunRejected, is_orphaned
 
 log = logging.getLogger("keel.server")
 
@@ -237,8 +237,10 @@ class KeelApi:
         if active:
             verdict = "running"
         elif r.get("finished_at") is None and passed is None:
-            # Never finished and not executing here: the host stopped or crashed mid-run.
-            verdict = "interrupted"
+            # Not executing here: live in another process (keel run), or abandoned by a host
+            # that stopped or crashed mid-run.
+            full = r if "scenario_yaml" in r else (self.ws.store.get_run(r["run_id"]) or r)
+            verdict = "interrupted" if is_orphaned(full) else "running"
         else:
             verdict = "passed" if passed else "failed"
         return {**r, "verdict": verdict, "passed": passed, "active": active}
@@ -251,18 +253,26 @@ class KeelApi:
             raise ApiError(404, f"unknown run '{run_id}'")
         return run
 
-    def get_run(self, run_id: str) -> Reply:
+    def get_run(self, run_id: str, since: int = 0, limit: int | None = None) -> Reply:
+        """The run, its events and verdict.  ``since``/``limit`` page through the events of a big
+        run (``?since=<seq>&limit=<n>``); ``next_since`` is set when more events follow."""
         run = self._load_run(run_id)
-        events = self.ws.store.get_events(run_id)
+        paged = since > 0 or limit is not None
+        events = self.ws.store.get_events(run_id, since_seq=since, limit=limit)
         verdict = run.get("verdict")
         active = self.runs.is_active(run_id)
         if verdict is None:
-            verdict = self._provisional_verdict(run, events)
+            all_events = self.ws.store.get_events(run_id) if paged else events
+            verdict = self._provisional_verdict(run, all_events)
         summary = self._run_summary(run)
         run_out = {k: v for k, v in run.items() if k != "verdict"}
         run_out.update(active=active, verdict_state=summary["verdict"],
                        trace_available=self._trace_file(run_id) is not None)
-        return Reply(body={"run": run_out, "events": events, "verdict": verdict})
+        body = {"run": run_out, "events": events, "verdict": verdict}
+        if paged:
+            body["next_since"] = (events[-1]["seq"] if limit is not None and len(events) >= limit and events
+                                  else None)
+        return Reply(body=body)
 
     @staticmethod
     def _provisional_verdict(run: dict, events: list[dict]) -> dict | None:

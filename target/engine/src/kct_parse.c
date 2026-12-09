@@ -939,6 +939,9 @@ int keel_contracts_parse(const char *text, size_t len, keel_contracts **out,
     }
     p->text = text;
     p->len = len;
+    /* Editors and PowerShell on Windows hosts like to prepend a UTF-8 byte order mark. */
+    if (len >= 3 && memcmp(text, "\xEF\xBB\xBF", 3) == 0)
+        p->pos = 3;
     p->err = err;
     p->errlen = errlen;
     p->c = (keel_contracts *)calloc(1, sizeof *p->c);

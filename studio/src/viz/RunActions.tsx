@@ -8,13 +8,15 @@ import { navigate } from '../lib/router';
 import { CodeBlock, Dialog, useToast } from '../components/ui';
 import type { RegressionResult } from '../types';
 
-export function RunActions({ runId, scenario, target, failed, traceAvailable, finished }: {
+export function RunActions({ runId, scenario, target, failed, traceAvailable, finished, simulated }: {
   runId: string;
   scenario: string;
   target: string;
   failed: boolean;
   traceAvailable: boolean;
   finished: boolean;
+  /** simulated runs have no kernel trace: the host only stores a text placeholder for them */
+  simulated?: boolean;
 }) {
   const [urls, setUrls] = useState<{ report: string; trace: string } | null>(null);
   const [regOpen, setRegOpen] = useState(false);
@@ -40,10 +42,18 @@ export function RunActions({ runId, scenario, target, failed, traceAvailable, fi
         title="Standalone HTML evidence report">
         <FileText size={13} /> Report
       </a>
-      {traceAvailable && (
-        <a className="btn btn-sm" href={urls?.trace} download={`${runId}.kev`} title="Kernel trace for System Profiler">
+      {traceAvailable && !simulated && (
+        <a className="btn btn-sm" href={urls?.trace} download={`${runId}.kev`} title="QNX kernel event trace with Keel's scenario markers, for System Profiler">
           <Download size={13} /> Trace .kev
         </a>
+      )}
+      {traceAvailable && simulated && (
+        // The wrapper carries the tooltip: a disabled button receives no pointer events.
+        <span title="The simulator has no QNX kernel, so there is no .kev trace. Run this scenario on a QNX 8.0 target to get one for System Profiler.">
+          <button className="btn btn-sm" disabled aria-label="Trace .kev: not available for simulated runs">
+            <Download size={13} /> Trace .kev
+          </button>
+        </span>
       )}
       <button className={`btn btn-sm${failed ? ' btn-primary' : ''}`} onClick={() => setRegOpen(true)} disabled={!finished}
         title={finished ? 'Create a regression scenario from this run' : 'Available once the run has finished'}>

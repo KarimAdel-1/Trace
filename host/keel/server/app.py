@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import signal
+import sys
 import threading
 import time
 import webbrowser
@@ -32,7 +33,7 @@ from keel.workspace import Workspace
 
 from . import static
 from .api import ApiError, KeelApi, Reply
-from .runs import RunManager
+from .runs import RunManager, is_orphaned
 
 log = logging.getLogger("keel.server")
 
@@ -81,7 +82,9 @@ class KeelRequestHandler(BaseHTTPRequestHandler):
             ("GET", re.compile(r"^/api/targets$"), lambda m: a.targets()),
             ("POST", re.compile(r"^/api/runs$"), lambda m: a.start_run(self._json())),
             ("GET", re.compile(r"^/api/runs$"), lambda m: a.list_runs()),
-            ("GET", re.compile(r"^/api/runs/([^/]+)$"), lambda m: a.get_run(m[1])),
+            ("GET", re.compile(r"^/api/runs/([^/]+)$"),
+             lambda m: a.get_run(m[1], since=self._query_int("since", 0, 0),
+                                 limit=self._query_int("limit", None, 1))),
             ("GET", re.compile(r"^/api/runs/([^/]+)/stream$"), lambda m: self._stream(m[1])),
             ("POST", re.compile(r"^/api/runs/([^/]+)/stop$"), lambda m: a.stop_run(m[1])),
             ("POST", re.compile(r"^/api/runs/([^/]+)/regression$"),
@@ -118,6 +121,8 @@ class KeelRequestHandler(BaseHTTPRequestHandler):
 
     def _handle(self, method: str) -> None:
         if not self._host_allowed():
+            return
+        if method not in ("GET", "HEAD") and not self._origin_allowed():
             return
         self._parsed = urlsplit(self.path)
         path = unquote(self._parsed.path)
@@ -168,6 +173,36 @@ class KeelRequestHandler(BaseHTTPRequestHandler):
             return True
         self._send_json(403, {"error": f"refusing request for host '{host}' (Keel serves localhost only)"})
         return False
+
+    def _origin_allowed(self) -> bool:
+        """CSRF guard for state-changing requests.
+
+        Browsers attach ``Origin`` to every cross-origin POST/PUT/DELETE, including "simple"
+        requests that skip the CORS preflight (a form post, or ``fetch(..., {mode: 'no-cors'})``
+        without a body - e.g. ``POST /api/runs/<id>/stop``).  Such a request from any other web
+        page is refused; same-origin Studio, the Studio dev server and non-browser clients
+        (curl, scripts: no ``Origin``) are allowed.
+        """
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin or origin in ALLOWED_ORIGINS:
+            return True
+        host = (self.headers.get("Host") or "").strip().lower()
+        if origin.lower() in (f"http://{host}", f"https://{host}"):
+            return True
+        self._send_json(403, {"error": f"refusing cross-origin request from '{origin}'"})
+        return False
+
+    def _query_int(self, key: str, default, minimum: int):
+        values = parse_qs(self._parsed.query).get(key)
+        if not values:
+            return default
+        try:
+            value = int(values[0])
+        except ValueError:
+            raise ApiError(400, f"query parameter '{key}' must be an integer") from None
+        if value < minimum:
+            raise ApiError(400, f"query parameter '{key}' must be >= {minimum}")
+        return value
 
     def _query_flag(self, key: str) -> bool:
         values = parse_qs(self._parsed.query).get(key, [])
@@ -289,6 +324,7 @@ class KeelRequestHandler(BaseHTTPRequestHandler):
         write("retry: 2000\n\n")
         last_seq = since
         last_write = time.monotonic()
+        orphan_check_at = 0.0
         ended = False
         while not self.server.shutting_down.is_set():
             events = store.get_events(run_id, since_seq=last_seq)
@@ -307,6 +343,12 @@ class KeelRequestHandler(BaseHTTPRequestHandler):
                 run = store.get_run(run_id)
                 if run is None or run.get("finished_at"):
                     break                                   # finished without run_end (error)
+                if time.monotonic() >= orphan_check_at:
+                    # Not running here; maybe live in another process (keel run) - or abandoned
+                    # by a crashed host, in which case it would otherwise stream forever.
+                    if is_orphaned(run):
+                        break
+                    orphan_check_at = time.monotonic() + 5.0
             if time.monotonic() - last_write >= SSE_HEARTBEAT_S:
                 write(": keepalive\n\n")
                 last_write = time.monotonic()
@@ -330,6 +372,16 @@ class KeelRequestHandler(BaseHTTPRequestHandler):
         log.debug("%s - %s", self.address_string(), fmt % args)
 
 
+def exposure_warning(host: str, port: int) -> str | None:
+    """The warning printed when the server is reachable from other machines (None on loopback)."""
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return None
+    return (f"WARNING: Keel is listening on {host}:{port}, not only on localhost. Anyone who can "
+            "reach this address can read your contracts and evidence, edit contracts and start "
+            "runs on your targets: Keel has no authentication. Use --host 127.0.0.1 unless this "
+            "network is trusted.")
+
+
 def make_server(workspace_root: str, host: str = "127.0.0.1", port: int = 8787) -> KeelHTTPServer:
     """Create (but do not start) a server; used by :func:`serve` and the tests."""
     ws = Workspace(workspace_root)
@@ -350,6 +402,10 @@ def serve(workspace_root: str, host: str = "127.0.0.1", port: int = 8787,
     url = f"http://{shown_host}:{actual_port}/"
     studio = "Studio" if static.resolve("/index.html") else "API only (Studio not built)"
     print(f"Keel {studio} at {url}  (workspace {httpd.ws.root})  Ctrl+C to stop", flush=True)
+    warning = exposure_warning(host, actual_port)
+    if warning:
+        bar = "!" * 78
+        print("", bar, warning, bar, "", sep="\n", file=sys.stderr, flush=True)
 
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.25},
                               name="keel-http", daemon=True)

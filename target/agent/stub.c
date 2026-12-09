@@ -23,7 +23,6 @@
 #include <sys/dispatch.h>
 #include <sys/iomsg.h>
 #include <sys/neutrino.h>
-#include <sys/netmgr.h>
 
 #include "agent.h"
 
@@ -220,7 +219,8 @@ int stub_start(run_t *r, const keel_contracts *c, const char *service, char *err
         free(s->tx);
         return -1;
     }
-    s->self_coid = ConnectAttach(ND_LOCAL_NODE, 0, s->attach->chid, _NTO_SIDE_CHANNEL, 0);
+    /* First argument is reserved (0) in SDP 8.0; see registry.c. */
+    s->self_coid = ConnectAttach(0, 0, s->attach->chid, _NTO_SIDE_CHANNEL, 0);
     if (s->self_coid == -1 || pthread_create(&s->thread, NULL, stub_main, s) != 0) {
         snprintf(err, errlen, "cannot start stub thread: %s", strerror(errno));
         if (s->self_coid != -1)

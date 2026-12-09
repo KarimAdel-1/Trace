@@ -1,9 +1,11 @@
-# Keel regression generated 2026-12-09 03:02:17Z from run priority_inversion-20261209-030212-017f (scenario 'priority_inversion').
+# Keel regression generated 2026-12-09 15:44:45Z from run priority_inversion-20261209-154425-d9c8 (scenario 'priority_inversion').
 # Observed violations: prio.min on BRAKE_REQ (seq 14, 18, 24, 28, 34, ...), timing.reply_within on BRAKE_REQ (seq 100, 357, 1885, 2140, 2395).
 # Same contracts, launch set, stubs and faults as the original run. It fails while the
-# defect is present and passes once it is fixed. Evidence: keel show priority_inversion-20261209-030212-017f
+# defect is present and passes once it is fixed. Evidence: keel show priority_inversion-20261209-154425-d9c8
+# The source run was SIMULATED (keel sim), not observed on a QNX target: confirm the
+# defect by running this regression against a real target.
 scenario: regress_priority_inversion_017f
-description: "Regression for run priority_inversion-20261209-030212-017f: prio.min on BRAKE_REQ, timing.reply_within on BRAKE_REQ must not recur"
+description: "Regression for run priority_inversion-20261209-154425-d9c8: prio.min on BRAKE_REQ, timing.reply_within on BRAKE_REQ must not recur"
 contracts: [radar_fusion, brake_ctrl]
 duration_ms: 5000
 trace: true

@@ -62,30 +62,26 @@ struct _pulse {
     int32_t      scoid;
 };
 
-struct _msg_info {
-    uint32_t nd;
-    uint32_t srcnd;
+/* SDP 8.0: struct _msg_info is #defined to _msg_info64 on 64-bit targets. There is no
+ * nd/srcnd any more (Qnet is gone), and priority/flags are int16_t. _server_info is an
+ * alias of the same structure. Layout copied from the 8.0 _msg_info reference page. */
+struct _msg_info64 {
+    uint32_t reserved[2];
     pid_t    pid;
     int32_t  tid;
     int32_t  chid;
     int32_t  scoid;
     int32_t  coid;
-    int32_t  priority;
-    int32_t  flags;
-    ssize_t  msglen;
-    ssize_t  srcmsglen;
-    ssize_t  dstmsglen;
+    int16_t  priority;
+    int16_t  flags;
+    int64_t  msglen;
+    int64_t  srcmsglen;
+    int64_t  dstmsglen;
+    uint32_t type_id;
+    uint32_t reserved2;
 };
-
-struct _server_info {
-    uint32_t nd;
-    uint32_t srcnd;
-    pid_t    pid;
-    int32_t  tid;
-    int32_t  chid;
-    int32_t  scoid;
-    int32_t  coid;
-};
+#define _msg_info    _msg_info64
+#define _server_info _msg_info64
 
 struct _cred_info {
     uid_t ruid, euid, suid;
@@ -105,7 +101,7 @@ struct _client_info {
 /* Channels and connections */
 extern int ChannelCreate(unsigned flags);
 extern int ChannelDestroy(int chid);
-extern int ConnectAttach(uint32_t nd, pid_t pid, int chid, unsigned index, int flags);
+extern int ConnectAttach(uint32_t reserved, pid_t pid, int chid, unsigned index, int flags);
 extern int ConnectDetach(int coid);
 extern int ConnectServerInfo(pid_t pid, int coid, struct _server_info *info);
 extern int ConnectClientInfo(int scoid, struct _client_info *info, int ngroups);
@@ -127,8 +123,9 @@ extern long MsgSendvs(int coid, const iov_t *siov, size_t sparts, void *rmsg, si
 extern long MsgSendvs_r(int coid, const iov_t *siov, size_t sparts, void *rmsg, size_t rbytes);
 extern long MsgSendvsnc(int coid, const iov_t *siov, size_t sparts, void *rmsg, size_t rbytes);
 extern long MsgSendvsnc_r(int coid, const iov_t *siov, size_t sparts, void *rmsg, size_t rbytes);
-extern int  MsgSendPulse(int coid, int priority, int code, int value);
-extern int  MsgSendPulse_r(int coid, int priority, int code, int value);
+/* SDP 8.0: the pulse value is long (it was int before 7.1). */
+extern int  MsgSendPulse(int coid, int priority, int code, long value);
+extern int  MsgSendPulse_r(int coid, int priority, int code, long value);
 
 /* Receiving and replying */
 extern rcvid_t MsgReceive(int chid, void *msg, size_t bytes, struct _msg_info *info);
@@ -144,9 +141,10 @@ extern int MsgReplyv_r(rcvid_t rcvid, long status, const iov_t *riov, size_t rpa
 extern int MsgError(rcvid_t rcvid, int error);
 extern int MsgError_r(rcvid_t rcvid, int error);
 extern int MsgInfo(rcvid_t rcvid, struct _msg_info *info);
+extern int MsgInfo_r(rcvid_t rcvid, struct _msg_info *info);
 
 /* Timeouts */
-extern int TimerTimeout(clockid_t id, int flags, const struct sigevent *notify,
+extern int TimerTimeout(clockid_t id, uint32_t flags, const struct sigevent *notify,
                         const uint64_t *ntime, uint64_t *otime);
 
 #endif

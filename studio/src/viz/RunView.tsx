@@ -5,7 +5,7 @@ import { Activity, GitCommitHorizontal, ListTree } from 'lucide-react';
 import type { ContractModel } from '../types';
 import type { RunModel } from '../lib/runModel';
 import { ContractIndex } from '../lib/contracts';
-import { fmtDuration, fmtNumber } from '../lib/format';
+import { fmtDuration, fmtEndReason, fmtNumber } from '../lib/format';
 import { useHotkeys } from '../lib/hooks';
 import { getApi } from '../api';
 import { Timeline, type FocusRequest } from './Timeline';
@@ -120,7 +120,7 @@ export function RunView({ model, version, runId, live, durationMs, aiEnabled, ai
         <div className="counter progress">
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="mono" style={{ fontSize: 12 }}>{fmtDuration(model.endNs, 3)}{durationMs ? <span className="dim"> / {fmtDuration(durationMs * 1e6, 3)}</span> : null}</span>
-            <span className="l" style={{ margin: 0 }}>{live ? 'Elapsed' : model.runEnd ? `Ended · ${model.runEnd.reason}` : 'Incomplete'}</span>
+            <span className="l" style={{ margin: 0 }}>{live ? 'Elapsed' : model.runEnd ? fmtEndReason(model.runEnd.reason) : 'Incomplete'}</span>
           </div>
           <div className="progress-track" aria-hidden>
             <div className={`progress-fill${live ? '' : model.violationsError ? ' done-fail' : ' done-pass'}`} style={{ width: `${(live ? progress : 1) * 100}%` }} />
@@ -134,7 +134,7 @@ export function RunView({ model, version, runId, live, durationMs, aiEnabled, ai
             <div className="panel-head">
               <GitCommitHorizontal size={15} style={{ color: 'var(--text-3)' }} />
               <h2 className="panel-title">Timeline</h2>
-              <span className="meta">{model.lanes.length} lanes · {fmtNumber(model.exchanges.length)} exchanges</span>
+              <span className="meta tl-meta">{model.lanes.length} lanes · {fmtNumber(model.exchanges.length)} exchanges</span>
               <span className="spacer" />
               <div className="legend" aria-hidden>
                 <span className="l-msg"><i />request</span>
@@ -142,7 +142,7 @@ export function RunView({ model, version, runId, live, durationMs, aiEnabled, ai
                 <span className="l-pulse"><i style={{ width: 2, height: 8 }} />pulse</span>
                 <span className="l-fault"><i style={{ width: 8, height: 8 }} />fault</span>
                 <span className="l-viol"><i style={{ width: 8, height: 8, transform: 'rotate(45deg)' }} />violation</span>
-                <span><b>wheel</b>&nbsp;zoom · <b>drag</b>&nbsp;pan · <b>0</b>&nbsp;fit</span>
+                <span className="l-help"><b>wheel</b>&nbsp;zoom · <b>drag</b>&nbsp;pan · <b>0</b>&nbsp;fit</span>
               </div>
             </div>
             <Timeline model={model} version={version} spanNs={spanNs} live={live} selectedSeq={selected}
@@ -170,7 +170,7 @@ export function RunView({ model, version, runId, live, durationMs, aiEnabled, ai
           </div>
         </div>
         {selected !== null && (
-          <Inspector model={model} runId={runId} seq={selected} contracts={contracts} aiEnabled={aiEnabled} aiModel={aiModel}
+          <Inspector model={model} runId={runId} seq={selected} contracts={contracts} aiEnabled={aiEnabled} aiModel={aiModel} live={live}
             onSelect={select} onClose={() => setSelected(null)} />
         )}
       </div>

@@ -10,7 +10,7 @@ import { ContractIndex, checkField } from '../lib/contracts';
 import { decodeField, fieldSize, hexToBytes } from '../lib/hex';
 import { fmtDuration, fmtHex16, fmtValue } from '../lib/format';
 import { errorMessage, getApi } from '../api';
-import { KindTag, Spinner } from '../components/ui';
+import { AiOffNotice, KindTag, Spinner } from '../components/ui';
 import { HexDump, type HexField } from './HexDump';
 import { eventDetail, eventName } from './EventTable';
 
@@ -21,13 +21,15 @@ interface Props {
   contracts: ContractIndex;
   aiEnabled: boolean;
   aiModel: string | null;
+  /** the run is still streaming: explanations need the finished evidence */
+  live?: boolean;
   onSelect: (seq: number, zoom?: boolean) => void;
   onClose: () => void;
 }
 
 const aiCache = new Map<string, AiExplanation>();
 
-export function Inspector({ model, runId, seq, contracts, aiEnabled, aiModel, onSelect, onClose }: Props) {
+export function Inspector({ model, runId, seq, contracts, aiEnabled, aiModel, live, onSelect, onClose }: Props) {
   const ev = model.bySeq.get(seq);
   const [rawOpen, setRawOpen] = useState(false);
   if (!ev) {
@@ -71,7 +73,7 @@ export function Inspector({ model, runId, seq, contracts, aiEnabled, aiModel, on
         )}
 
         {ev.kind === 'violation' && (
-          <ViolationBody v={ev} model={model} runId={runId} aiEnabled={aiEnabled} aiModel={aiModel} onSelect={onSelect} />
+          <ViolationBody v={ev} model={model} runId={runId} aiEnabled={aiEnabled} aiModel={aiModel} live={live} onSelect={onSelect} />
         )}
         {(ev.kind === 'msg' || ev.kind === 'reply') && (
           <MessageBody ev={ev} model={model} contracts={contracts} onSelect={onSelect} />
@@ -232,8 +234,8 @@ function PulseBody({ ev, contracts }: { ev: Extract<KeelEvent, { kind: 'pulse' }
 
 // ------------------------------------------------------------------ violations
 
-function ViolationBody({ v, model, runId, aiEnabled, aiModel, onSelect }: {
-  v: ViolationEvent; model: RunModel; runId: string; aiEnabled: boolean; aiModel: string | null;
+function ViolationBody({ v, model, runId, aiEnabled, aiModel, live, onSelect }: {
+  v: ViolationEvent; model: RunModel; runId: string; aiEnabled: boolean; aiModel: string | null; live?: boolean;
   onSelect: (seq: number, zoom?: boolean) => void;
 }) {
   return (
@@ -265,13 +267,13 @@ function ViolationBody({ v, model, runId, aiEnabled, aiModel, onSelect }: {
           })}
         </div>
       </section>
-      <AiExplain v={v} model={model} runId={runId} enabled={aiEnabled} aiModel={aiModel} onSelect={onSelect} />
+      <AiExplain v={v} model={model} runId={runId} enabled={aiEnabled} aiModel={aiModel} live={live} onSelect={onSelect} />
     </>
   );
 }
 
-function AiExplain({ v, model, runId, enabled, aiModel, onSelect }: {
-  v: ViolationEvent; model: RunModel; runId: string; enabled: boolean; aiModel: string | null;
+function AiExplain({ v, model, runId, enabled, aiModel, live, onSelect }: {
+  v: ViolationEvent; model: RunModel; runId: string; enabled: boolean; aiModel: string | null; live?: boolean;
   onSelect: (seq: number, zoom?: boolean) => void;
 }) {
   const key = `${runId}#${v.seq}`;
@@ -298,7 +300,9 @@ function AiExplain({ v, model, runId, enabled, aiModel, onSelect }: {
     <section className="insp-section">
       <div className="insp-title"><Sparkles size={12} style={{ color: 'var(--ai)' }} /> AI assist</div>
       {!enabled ? (
-        <div className="callout"><Info size={14} /><span>AI explanations are off. Set <code>ANTHROPIC_API_KEY</code> before <code>keel serve</code> to enable them. Verdicts never depend on AI.</span></div>
+        <AiOffNotice feature="Explaining a violation from its cited evidence" />
+      ) : live && state.status === 'idle' ? (
+        <div className="callout"><Info size={14} /><span>Explanations are available once the run ends, so the model sees the complete evidence.</span></div>
       ) : state.status === 'idle' ? (
         <button className="btn btn-ai" onClick={run} style={{ justifySelf: 'start' }}>
           <Sparkles size={14} /> Explain this violation <span className="kbd">E</span>

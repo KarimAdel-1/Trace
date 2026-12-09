@@ -69,15 +69,15 @@ Claims are atomic decrements of `remaining`. Every application emits a FAULT rec
 | Thread | Policy / priority | Notes |
 |---|---|---|
 | agent main / net / outq writer | inherited (start with `on -p`), default 10 | Network work is never time-critical. |
-| registry server | SCHED_FIFO `-P` (default 50) | Runs briefly at each component start. |
-| drain | SCHED_FIFO `-P` (default 50) | 1 ms period. Must outrank every observed component, or observations lag (they are never lost, only late). |
+| registry server | inherited; serves each shim at that component's priority | Its name_attach channel has no `_NTO_CHF_FIXED_PRIORITY`, so priority inheritance applies. Runs briefly at each component start. |
+| drain | SCHED_FIFO `-P` (default 50) | 1 ms period. Should outrank every observed component, or observations lag (they are only lost if a ring fills). See *Measurement overhead*. |
 | stub servers | per-message priority inheritance | They behave like the real server would. |
-| replay | SCHED_FIFO `-R` (default 20), or per-send `prio=` | |
+| replay | SCHED_RR `-R` (default 20), or per-send `prio=` | |
 | tracelogger | its own default | Writes into `-t` (default `/tmp/keel`). |
 | demo `radar` | 35 | 100 Hz tick pulses, 50 Hz frames. |
 | demo `fusion` control | 20 (`-p`) | The priority-inversion victim. |
 | demo `brake_ctrl` | inherits the client priority | 3 ms of CPU work per request (`-w`). |
-| demo `cpu_hog` | SCHED_FIFO 30 (`-p`), one thread per CPU | 8 ms bursts every 500 ms (`-b`, `-i`). |
+| demo `cpu_hog` | SCHED_FIFO 30 (`-p`), one thread per CPU | 8 ms bursts every 500 + 3 ms (`-b`, `-i`, `-s` phase step). |
 
 ## Build
 
@@ -106,7 +106,7 @@ powershell -ExecutionPolicy Bypass -File target\agent\tests\run_tests.ps1 # ring
 
 ### QEMU x86_64
 
-1. Build the image with `mkqnximage --type=qemu --arch=x86_64 --ssh-ident=none --ip=10.0.2.15` (the SDP 8.0 quick-start). Boot it and forward port 7878: `-netdev user,id=n0,hostfwd=tcp::7878-:7878,hostfwd=tcp::2222-:22`.
+1. Build and boot the image with `mkqnximage --type=qemu --arch=x86_64 --run` (SDP 8.0; QNX documents this for Ubuntu hosts, so use WSL2 on Windows) and get its address with `mkqnximage --getip`. If you boot QEMU yourself with user-mode networking instead of QNX's default bridge, forward the ports: `-netdev user,id=n0,hostfwd=tcp::7878-:7878,hostfwd=tcp::2222-:22`. Full walkthrough: [docs/QNX_SETUP.md](../docs/QNX_SETUP.md).
 2. Install: `make build-x86_64 install TARGET=root@localhost:/tmp/keel INSTALL_ARCH=x86_64`. For the forwarded port, add `SSH="ssh -p 2222" SCP="scp -P 2222"`.
 3. On the target: `/tmp/keel/keel-agent -v`.
 4. From the host, point the keel CLI at `localhost:7878`.
@@ -121,16 +121,18 @@ powershell -ExecutionPolicy Bypass -File target\agent\tests\run_tests.ps1 # ring
 
 ```
 keel-agent [-p port=7878] [-P drain_prio=50] [-R replay_prio=20]
-           [-d bin_dir=<exe dir>] [-t trace_dir=/tmp/keel] [-T] [-v]
+           [-d bin_dir=<exe dir>] [-t trace_dir=/tmp/keel] [-T tracelogger_path] [-v]
 ```
 
 On startup the agent creates `/dev/shmem/keel_faults` (mode 0666, so components running as other users can read it). It also removes stale `/dev/shmem/keel_ring_*` files from a crashed earlier agent. `SIGINT`/`SIGTERM` stop any run cleanly: children get SIGTERM, then SIGKILL after a 1 s grace period, followed by a final drain and `run_end`.
 
 ### Demo story
 
-`radar` sends frames to `fusion`. Fusion's control thread (prio 20) sends `BRAKE_REQ` to `brake_ctrl`, which has 3 ms of real CPU work per request. `cpu_hog` (prio 30) periodically preempts it, and the brake request then misses its latency budget. That is priority inversion against the contract's deadline. `fusion --clamp-bug` skips the distance clamp below 4 m, so the payload range rule fires. `fusion --skip-init` violates the protocol state machine.
+`radar` sends frames to `fusion`. Fusion's control thread (prio 10 in `priority_inversion`, default 20) sends `BRAKE_REQ` to `brake_ctrl`, which has 3 ms of real CPU work per request. `cpu_hog` (prio 30) periodically preempts it, and the brake request then misses its latency budget. That is priority inversion against the contract's deadline. `fusion --clamp-bug` skips the distance clamp below 4 m, so the payload range rule fires. `fusion --skip-init` violates the protocol state machine.
 
-The inversion is probabilistic: with the default `-i 500` a miss is likely but not guaranteed in a short run. For a reliable live demo, use `cpu_hog -i 100` or run for 10 s or more.
+A miss needs a hog burst to start while brake_ctrl is serving a request, which is about 3 ms of every 10 ms tick. During a burst fusion's control thread cannot run either, so only requests already in flight are hit. Radar and cpu_hog both wake on absolute schedules of the same clock. If the hog period were an exact multiple of 10 ms, every burst would land at the same offset after a tick, and launch timing alone would decide the whole run. Most runs would never show the miss. `cpu_hog` therefore adds a phase step (`-s`, default 3 ms) to every period. The burst start then visits every millisecond offset of the tick period once per 10 bursts, so the 5 s `priority_inversion` scenario (9 bursts at `-i 500`) always has bursts that preempt an in-flight BRAKE_REQ. `-s 0` restores the exact interval.
+
+With `fusion -p 40` the same bursts cannot preempt brake_ctrl, because it serves the request at the inherited priority 40, above the hog's 30. That scenario then passes.
 
 ## Required abilities
 
@@ -138,7 +140,7 @@ Run the agent as root on a dev target. To run it as a non-root user, grant at le
 
 * `PROCMGR_AID_PATHSPACE`: `name_attach("keel/agent")` and stubbed service names.
 * `PROCMGR_AID_PRIORITY`: SCHED_FIFO drain/replay priorities and per-component priorities via `posix_spawn`.
-* `PROCMGR_AID_TRACE`: tracelogger and `TraceEvent` markers (`-T` / scenario `trace on`).
+* `PROCMGR_AID_TRACE`: tracelogger (scenario `trace on`). Inserting `TraceEvent()` user-string markers does not need it.
 * `PROCMGR_AID_PUBLIC_CHANNEL`: public channels for the registry and stubs.
 * `PROCMGR_AID_SPAWN_SETUID`/`SETGID`: only if components must run as other users.
 * Write access to `/dev/shmem` (fault table and rings) and to the trace directory.
@@ -156,14 +158,72 @@ qcc -Vgcc_ntoaarch64le -static -include keel_probe.h -I target/shim -I target/co
 
 `keel_probe.h` maps `MsgSend(...)` and the other wrapped calls to `keel_probe_MsgSend(...)` and so on using function-like macros. `libkeel-probe.a` is `keel_shim.c` built with `-DKEEL_PROBE_STATIC`, which calls the real functions directly instead of using `dlsym(RTLD_NEXT)`. Registration, rings and faults are identical to the shim, and it stays inactive unless the agent launches the binary. The host syntax check compiles all demos with the probe header force-included.
 
+## Measurement overhead
+
+Keel tries not to perturb the timing it measures.
+
+* **Observed client, inside the measured latency.** Between the SEND stamp and the real `MsgSend` there is one ring-slot copy of up to 512 bytes. The SEND stamp is taken after the shim's priority query (`pthread_getschedparam`, a kernel call), after fault evaluation and after any corrupt copy, so none of those count against the server. The REPLY stamp is the first thing taken after `MsgSend` returns. Expect a bias well under a few microseconds. That is negligible against millisecond deadlines, but not zero for contracts under 10 us.
+* **Observed server.** Each receive adds a table insert under a process-local mutex, plus one `ConnectClientInfo()` per pulse. Each reply adds one REPLYLEN record first. This time counts toward the client's latency, because the client is still REPLY-blocked.
+* **System-wide.** The drain thread wakes every 1 ms at SCHED_FIFO `-P`. Each wake scans the ring heads, sorts and checks the records that arrived, and queues JSON for the writer thread. That CPU time is taken from every lower-priority thread on that core, including observed components. At the demo's rate of about 250 messages/s, most wakes find zero or one record. Timestamps are taken in the shim, so the drain priority never changes the *measured* latencies. Lowering `-P` below a component under test only delays when its records are checked. Choose the lowest priority that still keeps up with the ring (512 slots per process).
+* **Registration.** Each observed process pays one `name_open` and one `MsgSend` to `keel/agent` in its constructor. The send and reply are bounded by a 500 ms timeout.
+
 ## Limitations
 
-* **Headers are unverified.** Every QNX prototype was written from the SDP 8.0 documentation without an SDP install. The `compat/` stubs only prove the code is self-consistent. The first real `make` may need small signature fixes.
+* **Headers are checked against the docs, not against an SDP install.** Every interposed or called QNX prototype was compared with the SDP 8.0 C Library Reference (see *API verification*). `compat/` mirrors those prototypes, so the syntax check fails if a wrapper signature drifts from the documented one. The real headers may still differ in ways the docs do not show, such as attributes or macros, so the first real `make` may need small fixes.
 * **The Makefile is untested.** There is no GNU make on the dev machine. `syntax_check.ps1` covers the same sources.
-* **Tracelogger flags come from memory.** They are `-w -n 0 -s <size> -f <file>`, and SIGINT stops it. If they are wrong, the trace fails cleanly: the agent emits an error event and the run continues.
+* **Tracelogger stop.** The flags `-w -n 0 -s <seconds> -f <file>` match the 8.0 utilities reference. That page only names SIGINT as the stop signal for ring mode (`-r`). For the linear mode used here, the agent sends SIGINT, waits 3 s, then sends SIGKILL, and `-s` bounds the trace anyway. If tracelogger fails, the agent emits an error event and the run continues.
 * Payload capture is limited to 512 bytes per message (`size` still reports the true length). Longer messages are marked truncated.
 * When the server side is not observed, the reply size is the client's receive buffer size, not the bytes actually replied.
 * Only calls made through the wrapped symbols are seen. Direct kernel calls (`MsgSend_r` via inline asm), `resmgr`/`dispatch` framework internals and `io_*` messages are not recorded: `_IO_*` types are skipped deliberately. `MsgDeliverEvent`, `MsgRead`/`MsgWrite` and `MsgKeyData` are not interposed.
 * `fork()` children go pass-through (`pthread_atfork`). Only processes launched by the agent are observed.
 * One host session at a time. A second connection takes over an idle session but is refused (`busy`) during a run. If the host disconnects mid-run, the run stops.
 * Ring overflow under extreme rates loses records. Losses are counted and reported (`records_lost`, warning events), but they can hide violations.
+
+## API verification
+
+Each QNX call Keel makes was checked against the official QNX SDP 8.0 documentation (December 2026), without an SDP install. Rows marked **fixed** changed code.
+
+| API | What the 8.0 docs say | Page |
+|---|---|---|
+| `MsgSend`, `MsgSend_r` | `long (int, const void *, size_t, void *, size_t)`. Errors include EBADF, EINTR, ESRCH, ESRVRFAULT and ETIMEDOUT. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsend.html |
+| `MsgSendnc`, `MsgSendnc_r` | Same as `MsgSend`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsendnc.html |
+| `MsgSendv`, `MsgSendv_r` | `long (int, const iov_t *, size_t, const iov_t *, size_t)`. The parts counts are `size_t`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsendv.html |
+| `MsgSendvnc`, `MsgSendvnc_r` | Same as `MsgSendv`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsendvnc.html |
+| `MsgSendsv`, `MsgSendsv_r` | `long (int, const void *, size_t, const iov_t *, size_t)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsendsv.html |
+| `MsgSendsvnc`, `MsgSendsvnc_r` | Same as `MsgSendsv`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsendsvnc.html |
+| `MsgSendvs`, `MsgSendvs_r` | `long (int, const iov_t *, size_t, void *, size_t)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsendvs.html |
+| `MsgSendvsnc`, `MsgSendvsnc_r` | Same as `MsgSendvs`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsendvsnc.html |
+| `MsgSendPulse`, `MsgSendPulse_r` | **Fixed.** `int (int coid, int priority, int code, long value)`. The value is `long` in 8.0. The shim, the probe header and compat used `int`, which would not compile against the real header. A priority of -1 means the caller's priority. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgsendpulse.html |
+| `MsgReceive`, `MsgReceive_r` | `rcvid_t (int, void *, size_t, struct _msg_info *)`. Returns 0 for a pulse, and a pulse does not update `info`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgreceive.html |
+| `MsgReceivev`, `MsgReceivev_r` | `rcvid_t (int, const iov_t *, size_t, struct _msg_info *)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgreceivev.html |
+| `MsgReceivePulse`, `MsgReceivePulse_r` | `int (int, void *, size_t, struct _msg_info *)`. Returns 0 (EOK) on success and does not update `info`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgreceivepulse.html |
+| `MsgReply`, `MsgReply_r` | `int (rcvid_t, long status, const void *, size_t)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgreply.html |
+| `MsgReplyv`, `MsgReplyv_r` | `int (rcvid_t, long, const iov_t *, size_t)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgreplyv.html |
+| `MsgError`, `MsgError_r` | `int (rcvid_t, int)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msgerror.html |
+| `MsgInfo` | `int (rcvid_t, struct _msg_info *)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/msginfo.html |
+| `struct _msg_info` | **Fixed in compat.** On 64-bit targets this is `_msg_info64`: `reserved[2]`, `pid`, `tid`, `chid`, `scoid`, `coid`, `int16_t priority`, `int16_t flags`, `msglen`, `srcmsglen`, `dstmsglen`, `type_id`. There is no `nd` or `srcnd`. Keel uses only `pid`, `tid`, `priority` and `msglen`. `_server_info` is an alias of the same struct. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/m/_msg_info.html |
+| `struct _pulse` | `type`, `subtype`, `int8_t code`, `zero[3]`, `union sigval value`, `int32_t scoid`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/p/_pulse.html |
+| `ConnectAttach` | **Fixed.** The first argument is `uint32_t reserved`, "set to zero". Keel now passes 0 and no longer includes `<sys/netmgr.h>` for `ND_LOCAL_NODE`, because Qnet is not part of 8.0. `_NTO_SIDE_CHANNEL` is ORed into `index`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/c/connectattach.html |
+| `ConnectDetach` | `int (int coid)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/c/connectdetach.html |
+| `ConnectServerInfo` | `int (pid_t, int coid, struct _server_info *)`. When there is no exact match it returns the next higher coid, so Keel compares the result with the coid it asked for. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/c/connectserverinfo.html |
+| `ConnectClientInfo` | `int (int scoid, struct _client_info *, int ngroups)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/c/connectclientinfo.html |
+| `name_attach`, `name_detach` | `name_attach_t *(dispatch_t *, const char *, unsigned)`. The flags are "currently not used". With a NULL `dpp`, the channel gets `_NTO_CHF_DISCONNECT`, `_NTO_CHF_COID_DISCONNECT` and `_NTO_CHF_UNBLOCK`, but **not** `_NTO_CHF_FIXED_PRIORITY`. Priority inheritance therefore applies, and the demo depends on it. Message types up to `_IO_MAX` (511) are reserved. Needs `PROCMGR_AID_PUBLIC_CHANNEL`, plus `PROCMGR_AID_PATHSPACE` when a policy protects the path. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/n/name_attach.html |
+| `name_open` | `int (const char *, int flags)`. Returns a **side-channel** coid, which lets the shim's `close()` wrapper skip every ordinary fd. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/n/name_open.html |
+| `name_close` | `int (int coid)`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/n/name_close.html |
+| `TimerTimeout` | `int (clockid_t, uint32_t flags, const struct sigevent *, const uint64_t *, uint64_t *)`. It applies only to the next blocking kernel call. If the server channel has `_NTO_CHF_UNBLOCK`, as every `name_attach` channel does, the timeout does not release a REPLY-blocked client until the server replies. That is why the registry and stubs always reply at once. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/t/timertimeout.html |
+| `TraceEvent` | **Fixed.** `int TraceEvent(int cmd, ...)`, declared through `<sys/neutrino.h>` plus `<sys/trace.h>`; trace.c now includes both. The insert form is `_NTO_TRACE_INSERTUSRSTREVENT, int event, const char *str`, with `event` from `_NTO_TRACE_USERFIRST` to `_NTO_TRACE_USERLAST`. Inserting events does not need `PROCMGR_AID_TRACE`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/t/traceevent.html |
+| `tracelogger` | `-w` wide events, `-n 0` unlimited iterations (the default is 32), `-s` a duration in **seconds** (not a size), `-f` the output file. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/t/tracelogger.html |
+| `struct sched_param` | `sched_curpriority` is the priority the thread runs at right now, including inheritance. The shim and the replay sender (**fixed**) report it. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/s/sched_param.html |
+| `posix_spawnattr_setschedparam` | Used with `POSIX_SPAWN_SETSCHEDPARAM`. Priorities above the unprivileged maximum need `PROCMGR_AID_PRIORITY`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/p/posix_spawnattr_setschedparam.html |
+| `dlsym(RTLD_NEXT)` | Supported. It searches the objects loaded after the caller. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/d/dlsym.html |
+| `LD_PRELOAD` | Searched first. Ignored for setuid binaries. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.sys_arch/topic/dll_SYMBOLNAME.html |
+| Thread-local storage | Supported. The guide recommends C11 `thread_local` over `__thread`. **Fixed:** the shim now uses `_Thread_local`. | https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.sys_arch/topic/thread_local_storage.html |
+| errno values | ETIMEDOUT 260, ECONNREFUSED 261, ESRVRFAULT 312, ENOSYS 89, ENOTCONN 257, EPROTO 71, EBADMSG 77. These match `host/keel/sim`. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/e/errno.html |
+| `qcc -V` | `gcc_ntox86_64` and `gcc_ntoaarch64le`. `-Wp,` and `-Wl,` pass options through, and `-f*` goes to the compiler. | https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/q/qcc.html |
+| `-l socket` | io-sock applications link the shared `libsocket.so`; io-sock has no `libsocket.a`. So `AGENT_LIBS = -lsocket -lm` is correct. | https://qnx.com/developers/docs/8.0/com.qnx.doc.qnxsdp.migration/topic/migrate_app.html |
+
+Not confirmed from the docs. Check these on the first real build:
+
+* Whether libc's internal calls go through the PLT, for example the `_IO_CONNECT` that `name_open()` sends. If they do, the shim's per-thread guard passes them through. If they do not, they are invisible, which is also fine.
+* The `ntox86_64-ar` and `ntoaarch64-ar` names used for `libkeel-probe.a`. Override them with `AR_PREFIX_<arch>=` if they differ.
+* `MsgSendPulsePtr()` is not interposed, so pulses sent with it are not recorded.

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, CircleAlert, Cpu, FileCode2, FlaskConical, History, Play, Repeat, Server,
+  AlertTriangle, CheckCircle2, CircleAlert, Cpu, FileCode2, FlaskConical, History, Play, Repeat, Server, X,
 } from 'lucide-react';
 import { useApi, useInterval } from '../lib/hooks';
 import { useApp } from '../lib/appContext';
@@ -45,6 +45,9 @@ export function OverviewPage() {
           <a className="btn btn-primary" href="#/run"><Play size={14} /> New run <span className="kbd">3</span></a>
         </div>
       </div>
+
+      <IntroPanel hasRuns={runList.length > 0} storyScenario={scenarios.data?.some((s) => s.name === DEMO_SCENARIO) ? DEMO_SCENARIO : null}
+        starting={starting === DEMO_SCENARIO} disabled={starting !== null} onRun={quickRun} />
 
       <div className="grid-overview">
         <section className="panel span-4" aria-labelledby="ov-target">
@@ -152,6 +155,60 @@ export function OverviewPage() {
         </section>
       </div>
     </div>
+  );
+}
+
+/** The scenario the guided demo starts with: a real-time defect only QNX scheduling explains. */
+const DEMO_SCENARIO = 'priority_inversion';
+const INTRO_KEY = 'keel.intro.dismissed';
+
+/** First-run orientation: what Keel does in one sentence, the three steps of the demo story and
+ * one button that starts it. Dismissable once the visitor has seen it. */
+function IntroPanel({ hasRuns, storyScenario, starting, disabled, onRun }: {
+  hasRuns: boolean; storyScenario: string | null; starting: boolean; disabled: boolean; onRun: (name: string) => void;
+}) {
+  const [hidden, setHidden] = useState(() => {
+    try { return localStorage.getItem(INTRO_KEY) === '1'; } catch { return false; }
+  });
+  if (hidden) return null;
+  const dismiss = () => {
+    setHidden(true);
+    try { localStorage.setItem(INTRO_KEY, '1'); } catch { /* private mode */ }
+  };
+  return (
+    <section className="panel intro" aria-labelledby="ov-intro">
+      <div className="intro-text">
+        <h2 id="ov-intro" className="intro-title">Prove how your QNX components really talk to each other.</h2>
+        <p className="intro-lede">
+          Keel checks every <code>MsgSend</code>, reply and pulse between QNX processes against a contract (layout, value
+          ranges, order, reply deadline, sender priority), shows exactly where they disagree with timestamped evidence,
+          and turns each failure into a regression test.
+        </p>
+        <ol className="intro-steps">
+          <li><b>Contracts</b><span>messages, deadlines, protocol</span></li>
+          <li><b>Run</b><span>live traffic checked against them</span></li>
+          <li><b>Evidence</b><span>click a violation for bytes and timing</span></li>
+        </ol>
+      </div>
+      <div className="intro-cta">
+        {storyScenario ? (
+          <>
+            <button className="btn btn-primary btn-lg" onClick={() => onRun(storyScenario)} disabled={disabled}>
+              {starting ? <span className="spinner" /> : <Play size={15} />} Run the demo story
+            </button>
+            <p className="intro-hint">
+              Starts <code>{storyScenario}</code>: a brake request sent at too low a priority misses its 5 ms deadline under CPU
+              load. Then run <code>priority_fixed</code> to see it pass.
+            </p>
+          </>
+        ) : (
+          <a className="btn btn-primary btn-lg" href="#/run"><Play size={15} /> Start a run</a>
+        )}
+      </div>
+      {hasRuns && (
+        <button className="icon-btn intro-close" onClick={dismiss} aria-label="Hide this introduction" title="Hide introduction"><X size={15} /></button>
+      )}
+    </section>
   );
 }
 

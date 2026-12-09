@@ -23,6 +23,7 @@ host unit tests.
 | `src/keel_internal.h` | Private data model shared by the translation units |
 | `tests/*.c` | Dependency-free test harness and suites (parser, checker, stub, JSON) |
 | `tests/kct_check.c` | `kct-check`, a CLI that validates a `.kct` bundle with the real parser |
+| `tests/fuzz/fuzz_engine.c` | Seeded fuzz harness: mutated KCT, random observation streams, invariant checks |
 | `host_test.ps1`, `host_test.sh` | Build and run everything on the host |
 
 ## Building and testing on the host
@@ -33,15 +34,34 @@ sh target/engine/host_test.sh                                            # Linux
 make -C target host-test                                                 # same, via make
 ```
 
-The script runs three steps:
+The script runs four steps:
 
 1. A strict build (`zig cc -std=c99 -Wall -Wextra -Werror -pedantic -O2`) that runs the test suite.
 2. A UBSan build (`-fsanitize=undefined`, non-recovering) that runs the suite again.
 3. A build of `kct-check`, smoke-tested on `tests/data/*.kct`.
+4. The fuzz harness, under UBSan, for 20000 iterations (about 15 s).
 
 It exits non-zero on any warning, failed check or sanitizer report. Binaries go to
 `<temp>/keel_engine_tests` (`-OutDir` / `OUT_DIR` to change, `-NoSanitize` / `NO_SANITIZE=1`
-to skip step 2). On QNX the engine is compiled into `keel-agent` by `target/common.mk`.
+to skip the sanitizer, `-FuzzIterations` / `FUZZ_ITERATIONS` to change step 4, 0 to skip it).
+On QNX the engine is compiled into `keel-agent` by `target/common.mk`.
+
+### Fuzzing
+
+`tests/fuzz/fuzz_engine.c` (`fuzz_engine [iterations] [seed]`) mutates valid bundles (byte
+flips, dictionary tokens, CRLF, tabs, BOM, comments, long lines and tokens, line shuffles,
+truncation) and parses them, then drives the accepted ones with random observations:
+out-of-order, unpaired and reused-`corr` replies, overflow of the pending table, time that goes
+backwards, gaps of minutes, timestamps near `UINT64_MAX`, NaN/inf floats, errno `INT32_MIN`,
+and names that fill their arrays without a NUL. zig has no AddressSanitizer on Windows, so
+every buffer the engine reads (KCT text, payloads, the stub reply buffer) ends exactly at a
+no-access guard page, and an overrun crashes the run. Per event it checks seq continuity, closed
+rule set and severities, evidence that cites earlier non-reserved base events, tick violations
+not stamped before what they cite, NUL-terminated strings, valid UTF-8 JSON with the documented
+truncation contract, and statistics. A failure prints the seed, iteration and input. Runs of
+300000 iterations (seeds 0x6b65656c, 7 and 8) are clean. The simulator side is fuzzed against
+this engine by `host/tests/test_sim_engine_parity.py` (random observation streams) and
+`host/tests/test_sim_kct_parity.py` (10000 mutated bundles: same verdict, same error text).
 
 ### kct-check
 
@@ -58,6 +78,10 @@ emits is accepted by the exact code that runs on the target.
 
 - The `kct 1` header must come first. Every directive except `kct` must be inside
   `service … end`, and `end` closes the service.
+- Lines end at `\n`, and one trailing `\r` is dropped, so CRLF files from Windows hosts parse.
+  A UTF-8 byte order mark at the very start is skipped. Tokens are separated by spaces and tabs
+  only. Other control characters, NUL bytes, lines over 4095 bytes and more than 32 tokens on a
+  line are errors.
 - `field` and `stub` lines must follow the `msg`/`rmsg` they belong to. `reply X` and `trans`
   references are resolved at `end`, so the order of `msg` and `rmsg` lines does not matter.
 - Message, reply and pulse ids are `[A-Za-z0-9_]+`. Field and state names are C identifiers.
@@ -122,6 +146,10 @@ Further details:
 - **Message text.** Messages are written for engineers, for example `BRAKE_ACK arrived 7.21 ms after BRAKE_REQ; contract
   allows 5.00 ms`. Durations print as `x.xx ms`, or as `x.xx us` below 10 µs. Values print as the shortest
   text that round-trips, at f32 precision for f32 fields.
+- **Untrusted timestamps.** Deadlines saturate at `UINT64_MAX` instead of wrapping, and latencies and
+  pulse intervals clamp to `INT64_MAX`. A corrupt or far-future `t_ns` can never make
+  `timing.no_reply` fire early, or produce a negative latency. Time that goes backwards gives a
+  latency or interval of 0.
 - **Simulator parity.** These semantics are mirrored by the host simulator (`host/keel/sim/checker.py`). The host
   test `test_sim_engine_parity.py` compiles this engine and compares every event byte for byte.
 

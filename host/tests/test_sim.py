@@ -169,7 +169,8 @@ def test_every_command_gets_exactly_one_ack(wire):
     assert wire.command("LOAD", body=KCT) == {"kind": "ack", "cmd": "LOAD", "ok": True,
                                               "detail": "2 services"}
     bad = wire.command("LOAD", body="kct 1\nservice a b\nmsg X type 0x10 size 2 2\nfield X v u24 0\nend\n")
-    assert bad["ok"] is False and bad["error"] == "line 4: unknown field type 'u24'"
+    assert bad["ok"] is False and bad["error"] == ("line 4: unknown field type 'u24' (expected u8, "
+                                                   "u16, u32, u64, i8, i16, i32, i64, f32 or f64)")
     assert wire.command("SCENARIO", body="kst 1\nname x\nend\n")["ok"] is False   # no duration
     assert wire.command("RUN", "not valid!")["ok"] is False
     assert wire.command("STOP")["ok"] is False                     # nothing running
@@ -525,13 +526,17 @@ def test_kct_parser_matches_the_engine_value_model():
     assert (status, rid, data) == (1, "BRAKE_ACK", struct.pack("<HHI", 0x2081, 0, 99))
 
 
-@pytest.mark.parametrize("text, error", [
-    ("", "line 1: empty contract text (expected 'kct 1')"),
-    ("kct 1\nservice a b\n", "line 2: service 'a' is missing 'end'"),
-    ("kct 1\nservice a b\nmsg X type 0x10000 size 2 2\nend\n", "line 3: type 0x10000 does not fit in u16"),
+@pytest.mark.parametrize("text, error", [          # the engine's own texts (test_sim_kct_parity)
+    ("", "line 1: empty input; expected 'kct 1' header"),
+    ("kct 1\nservice a b\n", "line 2: service 'a' (opened on line 2) is missing 'end'"),
+    ("kct 1\nservice a b\nmsg X type 0x10000 size 2 2\nend\n",
+     "line 3: msg X: type 0x10000 does not fit in 16 bits"),
     ("kct 1\nservice a b\nmsg X type 0x10 size 2 2\nfield X v u32 0\nend\n",
-     "line 4: field 'v' ends at byte 4, beyond size 2"),
-    ("kct 1\nservice a b\nmsg X type 0x10 size 2 2 reply Y\nend\n", "line 3: 'X' replies with unknown message 'Y'"),
+     "line 4: field X.v (u32 at offset 0) extends past the maximum size of X (2 bytes)"),
+    ("kct 1\nservice a b\nmsg X type 0x10 size 2 2 reply Y\nend\n",
+     "line 3: msg X: reply 'Y' is not declared in service a"),
+    ("kct 1\r\nservice a b\r\nmsg X type 0x10 size 2 2\r\nrmsg Y type 0x10 size 2 2\r\nend\r\n",
+     "line 4: rmsg Y: type 0x0010 is already used by X (line 3)"),
 ])
 def test_kct_parser_rejects_bad_text(text, error):
     with pytest.raises(KctError) as exc:

@@ -204,11 +204,15 @@ class Store:
 
     # ------------------------------------------------------------------ events
 
-    def get_events(self, run_id: str, since_seq: int = 0) -> list[dict]:
-        """Events of a run with ``seq > since_seq``, in seq order."""
+    def get_events(self, run_id: str, since_seq: int = 0, limit: int | None = None) -> list[dict]:
+        """Events of a run with ``seq > since_seq``, in seq order (at most ``limit`` of them)."""
+        sql = "SELECT body FROM events WHERE run_id = ? AND seq > ? ORDER BY seq"
+        params: tuple = (run_id, since_seq)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params += (max(0, int(limit)),)
         with self._lock:
-            rows = self._db.execute("SELECT body FROM events WHERE run_id = ? AND seq > ? ORDER BY seq",
-                                    (run_id, since_seq)).fetchall()
+            rows = self._db.execute(sql, params).fetchall()
         return [json.loads(r["body"]) for r in rows]
 
     # ------------------------------------------------------------------ AI output

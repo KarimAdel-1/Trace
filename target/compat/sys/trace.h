@@ -9,6 +9,6 @@
 #define _NTO_TRACE_USERFIRST          0
 #define _NTO_TRACE_USERLAST           1023
 
-extern int TraceEvent(int mode, ...);
+extern int TraceEvent(int cmd, ...);
 
 #endif

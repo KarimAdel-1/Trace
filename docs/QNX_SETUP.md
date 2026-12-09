@@ -1,0 +1,389 @@
+# Running Keel on QNX 8.0: setup from zero on Windows
+
+This guide takes a Windows 11 machine with nothing QNX-related installed to a Keel run against a
+real QNX 8.0 system, on QEMU (x86_64) or a Raspberry Pi 5 (aarch64le).
+
+> **Status.** These steps were written from the QNX documentation linked in each section and from
+> Keel's own build files. As of this writing the Keel target programs have **not yet been built
+> with `qcc` or run on QNX**. Expect small fixes on the first real build (see
+> [`target/README.md`, Limitations](../target/README.md#limitations)). When you complete a step on a
+> real system, record it in the [Target verification](../README.md#target-verification) table.
+
+Contents
+
+1. [Choose a route](#1-choose-a-route)
+2. [QNX account and free non-commercial license](#2-qnx-account-and-free-non-commercial-license)
+3. [Install the QNX Software Center and SDP 8.0](#3-install-the-qnx-software-center-and-sdp-80)
+4. [Build the Keel target programs](#4-build-the-keel-target-programs)
+5. [Boot QNX 8.0 on QEMU x86_64](#5-boot-qnx-80-on-qemu-x86_64)
+6. [Networking: reach port 7878 from the host](#6-networking-reach-port-7878-from-the-host)
+7. [Deploy to /tmp/keel and start keel-agent](#7-deploy-to-tmpkeel-and-start-keel-agent)
+8. [Run Keel against the target](#8-run-keel-against-the-target)
+9. [Open the kernel trace in System Profiler](#9-open-the-kernel-trace-in-system-profiler)
+10. [Raspberry Pi 5 variant](#10-raspberry-pi-5-variant)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Sources](#12-sources)
+
+---
+
+## 1. Choose a route
+
+QNX's QEMU images are documented for **Ubuntu 22.04 / 24.04 hosts**; `mkqnximage` on Windows
+supports VMware and VirtualBox, and QEMU on Ubuntu
+([mkqnximage reference](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/m/mkqnximage.html),
+[QSTI for QEMU](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/about.html)).
+On Windows that leaves three practical routes:
+
+| Route | Where SDP runs | QNX target | Use it when |
+|---|---|---|---|
+| **A (recommended)** | WSL2 Ubuntu 24.04 | QEMU x86_64, started with `mkqnximage` in WSL2 | You want the QEMU target the hackathon names, on one Windows PC |
+| B | Windows | VMware (QNX Toolkit for VS Code) or VirtualBox, via `mkqnximage` | You cannot use WSL2/KVM. Same x86_64 binaries as route A |
+| C | WSL2 or Windows | Raspberry Pi 5 with the QNX 8.0 Quick Start Target Image | You have a Pi 5 (section 10) |
+
+The Keel host tools (`keel`, Studio) run on Windows or inside WSL2; both work. Route A below runs
+them on Windows and tunnels port 7878 from WSL2.
+
+## 2. QNX account and free non-commercial license
+
+1. Create a **myQNX** account and sign in at <https://www.qnx.com/getqnx>.
+2. On the same page, request the **free non-commercial QNX SDP 8.0 license**, then accept it and
+   deploy it to yourself in the myQNX License Manager
+   ([QNX Everywhere introduction](https://www.qnx.com/developers/docs/qnxeverywhere/introduction.html),
+   [SDP 8.0 Quickstart: Installation](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxsdp.quickstart/topic/install_host.html)).
+3. Note your license key; the command-line installer needs it.
+
+The license and SDP setup are one-time steps.
+
+## 3. Install the QNX Software Center and SDP 8.0
+
+### Route A: inside WSL2
+
+In an **administrator PowerShell** on Windows:
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+Reboot if asked, open the Ubuntu terminal, and create your Linux user. Then, following QNX's own
+guide, [Using QNX SDP with WSL2 on Windows](https://qnx.software/en/blog/2026/using-qnx-sdp-with-wsl2-on-windows):
+
+1. Download the **QNX Software Center for Linux hosts** from your myQNX account (the file is
+   `qnx-setup-<version>-linux.run`), then in Ubuntu:
+
+   ```sh
+   cp /mnt/c/Users/<windows-user>/Downloads/qnx-setup-<version>-linux.run ~
+   chmod +x ~/qnx-setup-<version>-linux.run
+   ~/qnx-setup-<version>-linux.run          # accept the license; installs to ~/qnx/qnxsoftwarecenter
+   ```
+
+2. Install SDP 8.0 into `~/qnx800`, either with the Software Center GUI (needs
+   `sudo apt install -y default-jre libswt-gtk-4-java` under WSLg) or with the command-line tool
+   `qnxsoftwarecenter_clt` from the same directory: add your license key with
+   `-addLicenseKey`, then install the baseline `com.qnx.qnx800` into `~/qnx800`. The exact
+   flags are in the guide above and in `qnxsoftwarecenter_clt -help`.
+
+3. Check the toolchain:
+
+   ```sh
+   source ~/qnx800/qnxsdp-env.sh
+   qcc                                       # "cc: no files to process" means SDP works
+   ```
+
+4. Install QEMU and the bridge tooling that the QNX images use:
+
+   ```sh
+   sudo apt install -y qemu-system-x86 bridge-utils net-tools libvirt-clients libvirt-daemon-system make git python3-pip
+   sudo usermod -aG kvm "$USER"              # then close and reopen the Ubuntu terminal
+   ls -l /dev/kvm                            # must exist: WSL2 on Windows 11 exposes KVM
+   ```
+
+### Route B: native Windows
+
+1. Download and run the QNX Software Center installer for Windows from your myQNX account.
+2. In the Software Center, add an installation of **QNX SDP 8.0**. The default location is under
+   your user folder, for example `C:\Users\<you>\qnx800`.
+3. Open **cmd.exe** (not PowerShell) and set up the environment
+   ([mkqnximage reference](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/m/mkqnximage.html)):
+
+   ```bat
+   cd C:\Users\<you>\qnx800
+   qnxsdp-env.bat
+   qcc
+   ```
+
+4. Optional but useful: VS Code with the **QNX Toolkit** extension, and set `qnx.sdpPath` to the SDP
+   folder ([SDP 8.0 Quickstart: creating the target](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxsdp.quickstart/topic/create_target_system.html)).
+
+## 4. Build the Keel target programs
+
+Get the repository into the build environment. In WSL2, clone or copy it into the Linux file
+system (`~/keel`), not under `/mnt/c`, so builds are fast and file permissions behave.
+
+```sh
+source ~/qnx800/qnxsdp-env.sh             # route B: run qnxsdp-env.bat in cmd instead
+cd ~/keel
+make -C target                            # both architectures: target/build/x86_64, target/build/aarch64le
+make -C target build-x86_64               # QEMU only
+make -C target build-aarch64le            # Raspberry Pi 5 only
+```
+
+Products per architecture, in `target/build/<arch>/`: `keel-agent`, `libkeel-shim.so`,
+`libkeel-probe.a`, `radar`, `fusion`, `brake_ctrl`, `cpu_hog`. The compiler variants are
+`qcc -Vgcc_ntox86_64` and `qcc -Vgcc_ntoaarch64le` ([`target/common.mk`](../target/common.mk)).
+
+Route B note: `target/common.mk` calls `mkdir -p` and `rm -rf`. If your Windows SDP shell does not
+provide them, run `make` from Git Bash after calling `qnxsdp-env.bat` in the same session, or
+build in WSL2. The x86_64 binaries are identical either way.
+
+The first real `qcc` build is the first time these sources meet the real QNX headers. If a
+prototype differs from [`target/compat`](../target/compat/README.md) (which was written from the
+documentation), fix the call site, rerun `powershell -File target\syntax_check.ps1 -Strict`, and
+note it in the PR.
+
+## 5. Boot QNX 8.0 on QEMU x86_64
+
+### Option 1 (recommended): a VM image built with `mkqnximage`
+
+`mkqnximage` ships with SDP 8.0. Its images include the users `root` and `qnxuser` (password =
+user name), and their `sshd` allows root logins. They are deliberately insecure: keep them off
+untrusted networks
+([mkqnximage reference](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/m/mkqnximage.html)).
+
+In WSL2:
+
+```sh
+source ~/qnx800/qnxsdp-env.sh
+mkdir -p ~/keel-vm && cd ~/keel-vm
+mkqnximage --type=qemu --arch=x86_64 --run       # builds the image in this directory and boots it
+```
+
+The terminal becomes the QNX serial console. In a second WSL terminal, in the same directory:
+
+```sh
+mkqnximage --getip          # prints the VM's IP address (waits until it is up)
+mkqnximage --stop           # later: shut the VM down
+```
+
+`mkqnximage --run=-h` boots headless in the background (console output in `output/qemu.out`).
+To exit from the serial console, press `Ctrl+A` then `x`.
+
+### Option 2: the QNX 8.0 Quick Start Target Image for QEMU
+
+The QSTI is a pre-built graphical image
+([QSTI for QEMU: Getting started](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/getting_started.html)):
+
+1. Install the package `com.qnx.qnx800.quickstart.qemu` with the Software Center. It lands in
+   `~/qnx800/images/qemu`.
+2. Run `unpack_qemu_image.sh` there, which creates `~/qnx800/images/qemu/qemu`.
+3. `source ~/qnx800/qnxsdp-env.sh`, `cd` into that folder, and run `mkqnximage --run`.
+   `mkqnximage --getip` from a second terminal prints the address.
+
+The QSTI documentation recommends building QEMU 10 for its graphics features, and its default
+network is a bridge on `virbr0` (`-netdev bridge,br=virbr0`), with `root` / `root` on the console
+([QSTI for QEMU: additional specifications](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/additional_specs.html)).
+Keel needs none of the graphics, which is why option 1 is simpler.
+
+### Route B: VMware or VirtualBox on Windows
+
+From the QNX Toolkit for VS Code: **QNX TARGETS → + → vm → vmware → x86_64**
+([SDP 8.0 Quickstart](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxsdp.quickstart/topic/create_target_system.html)).
+Or from the SDP command prompt: `mkqnximage --type=vbox --arch=x86_64 --run` (VirtualBox needs a
+host-only network interface the first time; see the mkqnximage reference). Use the VM's IP
+directly in section 6.
+
+## 6. Networking: reach port 7878 from the host
+
+`keel-agent` listens on **TCP 7878** on the target. The host CLI and Studio connect to it.
+
+| Where `keel` runs | VM network | How to connect |
+|---|---|---|
+| Inside WSL2 | bridge (`virbr0`) | Directly: `--target <vm-ip>:7878` |
+| Windows | bridge inside WSL2 | SSH tunnel from WSL2 (below), then `--target 127.0.0.1:7878` |
+| Windows | QEMU user-mode networking (your own QEMU command) | `hostfwd` (below) |
+| Windows | VMware / VirtualBox host-only | Directly: `--target <vm-ip>:7878` |
+
+**SSH tunnel (route A, keel on Windows).** In a WSL2 terminal, leave this running:
+
+```sh
+ssh -N -L 7878:127.0.0.1:7878 root@<vm-ip>
+```
+
+WSL2 forwards ports bound on its `localhost` to Windows `localhost` by default, so Windows now
+reaches the agent at `127.0.0.1:7878`. The tunnel survives VM IP changes as long as you restart it,
+and needs no QEMU or firewall changes.
+
+**User-mode networking.** If you launch QEMU yourself with user-mode networking (the address inside
+the guest is then typically `10.0.2.15`), add forwarding for the agent and SSH:
+
+```
+-netdev user,id=net0,hostfwd=tcp::7878-:7878,hostfwd=tcp::2222-:22 -device virtio-net-pci,netdev=net0
+```
+
+and use `--target 127.0.0.1:7878`, `ssh -p 2222 root@127.0.0.1`.
+
+## 7. Deploy to /tmp/keel and start keel-agent
+
+Every scenario in `examples/brake-by-wire` launches components from `/tmp/keel/<name>`, and the
+agent finds `libkeel-shim.so` next to its own executable. So everything goes into `/tmp/keel`.
+
+```sh
+cd ~/keel
+make -C target build-x86_64 install TARGET=root@<vm-ip>:/tmp/keel INSTALL_ARCH=x86_64
+# via a forwarded SSH port:
+make -C target install TARGET=root@127.0.0.1:/tmp/keel INSTALL_ARCH=x86_64 SSH="ssh -p 2222" SCP="scp -P 2222"
+```
+
+Or by hand:
+
+```sh
+ssh root@<vm-ip> mkdir -p /tmp/keel
+cd target/build/x86_64
+scp keel-agent libkeel-shim.so radar fusion brake_ctrl cpu_hog root@<vm-ip>:/tmp/keel/
+ssh root@<vm-ip> chmod 755 /tmp/keel/keel-agent /tmp/keel/radar /tmp/keel/fusion /tmp/keel/brake_ctrl /tmp/keel/cpu_hog
+```
+
+`/tmp` may not survive a reboot of the image: redeploy after every boot.
+
+Start the agent **as root** (it needs `name_attach`, SCHED_FIFO priorities, `/dev/shmem` and
+tracing; non-root abilities are listed in [`target/README.md`](../target/README.md#required-abilities)):
+
+```sh
+ssh root@<vm-ip>
+/tmp/keel/keel-agent -v
+```
+
+Options: `-p port` (7878), `-P drain_prio` (50), `-R replay_prio` (20), `-d shim_dir` (the agent's
+own directory), `-t trace_dir` (`/tmp/keel`), `-T tracelogger_path` (`tracelogger` from `PATH`),
+`-v` verbose. Stop it with Ctrl-C; a running scenario is stopped cleanly first.
+
+## 8. Run Keel against the target
+
+On the host (Windows PowerShell, or WSL2), from the repository:
+
+```sh
+pip install -e host                         # once
+cd examples/brake-by-wire
+keel doctor --target <ip>:7878              # reachability; HELLO must report os QNX, release 8.0.x
+keel run nominal --target <ip>:7878         # baseline: should pass
+keel run priority_inversion --target <ip>:7878
+keel run priority_fixed --target <ip>:7878
+```
+
+`<ip>` is `127.0.0.1` with the tunnel or port forwarding, otherwise the VM's address. Set
+`KEEL_TARGET=<ip>:7878` to make it the default for `keel run`.
+
+Studio with the real target in its target picker:
+
+```powershell
+$env:KEEL_TARGETS = "127.0.0.1:7878"; keel serve --open      # PowerShell
+```
+```sh
+KEEL_TARGETS=127.0.0.1:7878 keel serve --open                # sh
+```
+
+Runs on a real target are **not** marked SIMULATED, and `run_start.target` records the agent's
+HELLO information (OS, release, architecture, hostname) as provenance.
+
+The inversion depends on scheduling and is probabilistic: with `cpu_hog -i 500` a miss is likely
+but not certain in 5 s. For a dependable live demo, raise `duration_ms` to 10000 or change the hog
+to `-i 100` in a copy of the scenario.
+
+## 9. Open the kernel trace in System Profiler
+
+Scenarios with `trace: true` (`priority_inversion`, `priority_fixed`, `fault_injection`) make the
+agent run `tracelogger` for the run and insert a `TraceEvent()` user string event at every mark and
+violation. After `run_end`, the host fetches the trace automatically:
+
+- file: `examples/brake-by-wire/.keel/traces/<run_id>.kev`
+- Studio: **Trace .kev** button on the run page
+- HTTP: `GET /api/runs/<run_id>/trace`
+
+Open it in either tool:
+
+- **QNX Toolkit for VS Code:** open the `.kev` file from the VS Code explorer. That starts the QNX
+  Trace Server and opens the System Profiler
+  ([Managing traces](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxtoolkit.user_guide/topic/managing_traces.html),
+  [Using the System Profiler](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxtoolkit.user_guide/topic/using_the_system_profiler.html)).
+- **Momentics IDE:** import the file into a project and open it with the System Profiler editor
+  ([Importing and exporting kernel event trace results](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.ide.userguide/topic/exporting_sysprofiler_results.html),
+  [System Profiler](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.ide.userguide/topic/sysprofiler_tool.html)).
+
+What to look for in `priority_inversion`: around a `timing.reply_within` marker, `brake_ctrl`'s
+receive thread is READY at priority 10 while a `cpu_hog` thread at priority 30 is RUNNING. In
+`priority_fixed`, `brake_ctrl` runs at 40 and is not preempted.
+
+Simulator runs produce a placeholder file, not a `.kev`; it will not open in System Profiler.
+
+## 10. Raspberry Pi 5 variant
+
+Following [QSTI for Raspberry Pi](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti/intro.html):
+
+1. Hardware: Raspberry Pi 5 (8 GB recommended), micro SD card of 32 GB or more, Ethernet or Wi-Fi.
+2. Install the package `com.qnx.qnx800.quickstart.rpi5` with the Software Center; the `.img` is in
+   your SDP installation directory.
+3. Flash it with Raspberry Pi Imager: choose the board, **Use custom**, the QNX `.img`, your SD
+   card, and decline OS customisation. For Wi-Fi, add your SSID and password to
+   `wpa_supplicant.conf` on the boot partition before ejecting
+   ([Installing the QSTI](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti/install.html)).
+4. Boot. The Pi advertises itself as `qnxpi.local` over mDNS. Users: `qnxuser` / `qnxuser` and
+   `root` / `root` (change both with `passwd`). Root SSH login is off by default; log in as
+   `qnxuser` and use `su`
+   ([Interacting with the system](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti/interacting-with-the-system.html)).
+   From the Windows OpenSSH client, add `-m hmac-sha2-256` (or put `MACs hmac-sha2-256` in
+   `~/.ssh/config` for `Host qnxpi.local`).
+5. Build and deploy as `qnxuser`:
+
+   ```sh
+   make -C target build-aarch64le install TARGET=qnxuser@qnxpi.local:/tmp/keel INSTALL_ARCH=aarch64le \
+        SSH="ssh -m hmac-sha2-256" SCP="scp -o MACs=hmac-sha2-256"
+   ```
+
+6. Start the agent as root:
+
+   ```sh
+   ssh -m hmac-sha2-256 qnxuser@qnxpi.local
+   su                                  # password: root
+   /tmp/keel/keel-agent -v
+   ```
+
+7. On the host: `keel doctor --target qnxpi.local:7878`, then the same runs as section 8. If
+   mDNS does not resolve on Windows, use the IP address shown on the Pi's welcome screen or by
+   `ifconfig`.
+
+The Pi 5 has 4 cores; `cpu_hog` starts one spinning thread per CPU, so the load scenario still
+preempts brake_ctrl.
+
+## 11. Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| `keel: command not found` on Windows | Python's `Scripts` folder is not on `PATH`. Use `python -m keel ...` |
+| `keel doctor` cannot connect | Agent not running, wrong IP, or no forwarding. On the target: `pidin \| grep keel-agent`. From WSL2: `nc -vz <vm-ip> 7878`. Restart the SSH tunnel after the VM restarts |
+| Agent says `busy` | One host session at a time, and a run is active. Wait for `run_end` or `STOP` it from the CLI with Ctrl-C |
+| `component ... exited` right after spawn | Binary missing or not executable in `/tmp/keel`, or built for the wrong architecture (x86_64 for QEMU, aarch64le for the Pi). The agent's `log` events carry the child's stderr |
+| `scp` fails with an sftp / subsystem error | Recent OpenSSH clients use the SFTP protocol for `scp`. Add `-O` (legacy protocol): `SCP="scp -O"` |
+| Every component runs but no `msg` events | `libkeel-shim.so` not next to `keel-agent` (or pass `-d`), or the shim could not register with `keel/agent`. Run the agent with `-v` |
+| Permission errors on start-up | Run the agent as root, or grant the abilities in `target/README.md` |
+| Trace fails, run continues with an error event | `tracelogger` missing from the image or not on `PATH` (use `-T /path/to/tracelogger`), or not root. The run is still checked; only the `.kev` is missing |
+| `priority_inversion` passes on a fast machine | The miss is probabilistic. Run 10 s, or use `cpu_hog -i 100` |
+| `/dev/kvm` missing in WSL2 | Enable virtualization in firmware and the Windows "Virtual Machine Platform" feature; update WSL with `wsl --update` |
+| `mkqnximage --run` fails on the bridge | Install `libvirt-daemon-system` so `virbr0` exists (`ip link show virbr0`); for the QSTI, follow its bridge.conf steps |
+| VM has an IP but no internet | Not needed by Keel. QNX's fix for the QSTI is in its [troubleshooting page](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/troubleshooting.html) |
+| SSH from Windows to the Pi fails with a MAC error | Add `-m hmac-sha2-256` (section 10) |
+| First `qcc` build fails on a QNX prototype | Expected risk: the code was written from the docs. Fix the call site to match `$QNX_TARGET/usr/include`, then rerun the host syntax check |
+
+## 12. Sources
+
+QNX documentation and guides used for this page (checked December 2026):
+
+- QNX Everywhere documentation index: <https://www.qnx.com/developers/docs/qnxeverywhere/index.html>
+- Introduction and license: <https://www.qnx.com/developers/docs/qnxeverywhere/introduction.html>, <https://www.qnx.com/getqnx>
+- SDP 8.0 Quickstart, installation: <https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxsdp.quickstart/topic/install_host.html>
+- SDP 8.0 Quickstart, creating the target: <https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxsdp.quickstart/topic/create_target_system.html>
+- `mkqnximage` (SDP 8.0): <https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/m/mkqnximage.html>
+- `tracelogger` (SDP 8.0): <https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/t/tracelogger.html>
+- QSTI for QEMU: <https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/about.html>, [getting started](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/getting_started.html), [additional specifications](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/additional_specs.html), [troubleshooting](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/troubleshooting.html)
+- QSTI for Raspberry Pi: <https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti/intro.html>, [install](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti/install.html), [interacting with the system](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti/interacting-with-the-system.html)
+- Using QNX SDP with WSL2 on Windows (QNX blog): <https://qnx.software/en/blog/2026/using-qnx-sdp-with-wsl2-on-windows>
+- QNX Toolkit for VS Code, traces: <https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxtoolkit.user_guide/topic/managing_traces.html>
+- Momentics System Profiler: <https://www.qnx.com/developers/docs/8.0/com.qnx.doc.ide.userguide/topic/sysprofiler_tool.html>

@@ -237,14 +237,30 @@ static void fmt_errno(int32_t status, char *buf, size_t cap)
         { 14, "EFAULT" }, { 16, "EBUSY" }, { 22, "EINVAL" }, { 89, "ENOSYS" },
         { 260, "ETIMEDOUT" }, { 312, "ESRVRFAULT" }
     };
-    long code = status < 0 ? -(long)status : (long)status;
+    /* int64_t: -INT32_MIN does not fit in a 32-bit long (Windows hosts, ILP32 targets). */
+    int64_t code = status < 0 ? -(int64_t)status : (int64_t)status;
     size_t i;
     for (i = 0; i < sizeof names / sizeof names[0]; i++)
         if (names[i].code == code) {
-            snprintf(buf, cap, "%s (errno %ld)", names[i].name, code);
+            snprintf(buf, cap, "%s (errno %" PRId64 ")", names[i].name, code);
             return;
         }
-    snprintf(buf, cap, "errno %ld", code);
+    snprintf(buf, cap, "errno %" PRId64, code);
+}
+
+/* Time arithmetic on untrusted timestamps: saturate instead of wrapping, so a corrupt or
+ * far-future t_ns can never make a deadline fire before its request, or a latency or
+ * interval negative. */
+static uint64_t sat_add(uint64_t a, uint64_t b)
+{
+    return a > UINT64_MAX - b ? UINT64_MAX : a + b;
+}
+
+/* Non-negative duration from `from` to `to` (0 if time went backwards), as int64. */
+static int64_t elapsed_ns(uint64_t from, uint64_t to)
+{
+    uint64_t d = to >= from ? to - from : 0;
+    return d > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)d;
 }
 
 static uint16_t read_type(const void *data, size_t len)
@@ -596,7 +612,7 @@ static void observe_send(keel_checker *k, const keel_observation *o)
         pe->expire_ns = 0;
         if (m != NULL && m->has_within && m->reply >= 0) {
             uint64_t w = m->within_us * 1000u;
-            pe->expire_ns = o->t_ns + w + (w > NO_REPLY_MIN_GRACE_NS ? w : NO_REPLY_MIN_GRACE_NS);
+            pe->expire_ns = sat_add(o->t_ns, w + (w > NO_REPLY_MIN_GRACE_NS ? w : NO_REPLY_MIN_GRACE_NS));
         }
         pe->no_reply_seq = 0;
         copy_endpoint(&pe->client, &o->src);
@@ -639,7 +655,7 @@ static void observe_send(keel_checker *k, const keel_observation *o)
     check_fields(k, s, m, vals, present, e, 0);
 
     if (m->min_prio >= 0 && o->src.prio >= 0 && o->src.prio < m->min_prio) {
-        fmt_who(&o->src, who, sizeof who);
+        fmt_who(&e->src, who, sizeof who);      /* bounded copy: o->src.comp may lack a NUL */
         x = viol_begin(k, "prio.min", e, s->name, m->id);
         snprintf(x->expected, sizeof x->expected, ">= %d", m->min_prio);
         snprintf(x->observed, sizeof x->observed, "%ld", (long)o->src.prio);
@@ -712,7 +728,7 @@ static void observe_reply(keel_checker *k, const keel_observation *o, int is_err
     copy_endpoint(&e->dst, &o->src);
     e->type = failed ? 0 : read_type(data, len);
     if (pi >= 0)
-        e->latency_ns = (int64_t)(o->t_ns >= pe.t_send ? o->t_ns - pe.t_send : 0);
+        e->latency_ns = elapsed_ns(pe.t_send, o->t_ns);
 
     if (s != NULL) {
         if (pi >= 0 && pe.msg >= 0)
@@ -815,7 +831,7 @@ static void observe_pulse(keel_checker *k, const keel_observation *o)
             st = &k->pst[pu->gidx];
             keel_strlcpy(e->msg_id, pu->id, sizeof e->msg_id);
             if (st->seen)
-                e->interval_ns = (int64_t)(o->t_ns >= st->last_t ? o->t_ns - st->last_t : 0);
+                e->interval_ns = elapsed_ns(st->last_t, o->t_ns);
         }
     }
     k->stats.pulses++;
@@ -993,7 +1009,7 @@ static void tick_pulses(keel_checker *k, uint64_t now_ns)
             fmt_dur(pu->period_us * 1000u, b, sizeof b);
             fmt_dur(pu->jitter_us * 1000u, c, sizeof c);
             x = viol_begin(k, "pulse.missing", NULL, s->name, pu->id);
-            x->t_ns = st->last_t + limit;      /* the moment the pulse became overdue */
+            x->t_ns = st->last_t + limit;      /* overdue moment; < now_ns, so no overflow */
             x->pulse_code = pu->code;
             snprintf(x->expected, sizeof x->expected, "every %s +/- %s", b, c);
             snprintf(x->observed, sizeof x->observed, "none for more than %s", a);

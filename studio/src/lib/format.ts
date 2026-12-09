@@ -95,3 +95,13 @@ export function fmtTick(ns: number, step: number): string {
   if (step >= 1_000) return `${(ns / 1e3).toFixed(0)} µs`;
   return `${ns.toFixed(0)} ns`;
 }
+
+/** Plain-language end-of-run reason (run_end.reason is duration | stopped | error). */
+export function fmtEndReason(reason: string): string {
+  switch (reason) {
+    case 'duration': return 'ran full duration';
+    case 'stopped': return 'stopped early';
+    case 'error': return 'ended with an error';
+    default: return `ended (${reason})`;
+  }
+}

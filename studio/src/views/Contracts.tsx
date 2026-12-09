@@ -18,7 +18,7 @@ import { useApp } from '../lib/appContext';
 import { href, navigate } from '../lib/router';
 import { fmtHex16, fmtUs } from '../lib/format';
 import { tokenizeYamlLine } from '../lib/yamlHighlight';
-import { AiBadge, CodeBlock, Dialog, EmptyState, ErrorState, LoadingRows, useToast } from '../components/ui';
+import { AiBadge, AiOffNotice, CodeBlock, Dialog, EmptyState, ErrorState, LoadingRows, useToast } from '../components/ui';
 import { ByteLayout } from '../viz/ByteLayout';
 import { StateMachine } from '../viz/StateMachine';
 import type { AiDraft, CompileResult, ContractModel, Diagnostic } from '../types';
@@ -57,7 +57,8 @@ export function ContractsPage({ id }: { id?: string }) {
   }, [id, newDraft, list.data]);
   useEffect(() => { if (id) setNewDraft(null); }, [id]);
 
-  useHotkeys({ 'mod+i': () => status?.ai_enabled && setAiOpen(true) });
+  // Opens even when AI assist is off: the dialog then explains how to turn it on.
+  useHotkeys({ 'mod+i': () => setAiOpen(true) });
 
   const filtered = (list.data ?? []).filter((c) => {
     const q = query.trim().toLowerCase();
@@ -78,8 +79,8 @@ export function ContractsPage({ id }: { id?: string }) {
             <button className="btn btn-sm grow" onClick={() => { setNewDraft(NEW_TEMPLATE); navigate({ name: 'contracts' }, true); }}>
               <Plus size={13} /> New
             </button>
-            <button className="btn btn-sm btn-ai grow" onClick={() => setAiOpen(true)} disabled={!status?.ai_enabled}
-              title={status?.ai_enabled ? `Draft with ${status.ai_model ?? 'AI'} (Ctrl+I)` : 'AI assist is off: set ANTHROPIC_API_KEY on the host'}>
+            <button className="btn btn-sm btn-ai grow" onClick={() => setAiOpen(true)}
+              title={status?.ai_enabled ? `Draft with ${status.ai_model ?? 'AI'} (Ctrl+I)` : 'AI assist is off: click to see how to enable it (Ctrl+I)'}>
               <Sparkles size={13} /> Draft with AI
             </button>
           </div>
@@ -438,6 +439,17 @@ function AiDraftDialog({ onClose, onUse }: { onClose: () => void; onUse: (yaml: 
   };
 
   const errors = draft?.diagnostics.filter((d) => d.level === 'error') ?? [];
+  if (status && !status.ai_enabled) {
+    return (
+      <Dialog title="Draft a contract with AI" icon={<Sparkles size={16} color="var(--ai)" />} onClose={onClose}
+        footer={<button className="btn btn-primary" onClick={onClose}>Got it</button>}>
+        <AiOffNotice feature="Drafting a contract from requirements text or a C header" />
+        <p className="muted" style={{ margin: 0 }}>
+          Meanwhile, <b>New</b> opens a starter template you can edit by hand. The editor compiles on the host as you type.
+        </p>
+      </Dialog>
+    );
+  }
   return (
     <Dialog wide title="Draft a contract with AI" icon={<Sparkles size={16} color="var(--ai)" />} onClose={onClose}
       footer={draft ? (

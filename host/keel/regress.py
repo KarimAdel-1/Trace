@@ -163,6 +163,11 @@ def make_regression(run: dict, events: list, scenario_yaml: str, name: str | Non
         f"# Observed violations: {seq_list}.",
         "# Same contracts, launch set, stubs and faults as the original run. It fails while the",
         "# defect is present and passes once it is fixed. Evidence: keel show " + run_id,
+    ]
+    if run.get("simulated") or any(e.get("simulated") is True for e in events[:1]):
+        out.append("# The source run was SIMULATED (keel sim), not observed on a QNX target: confirm the")
+        out.append("# defect by running this regression against a real target.")
+    out += [
         f"scenario: {name}",
         f"description: {_scalar('Regression for run ' + run_id + ': ' + violated + ' must not recur')}",
         f"contracts: [{', '.join(_scalar(c) for c in model['contracts'])}]",

@@ -18,6 +18,7 @@ It also compares stub replies built by ``keel_contracts_build_stub_reply`` with
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -206,8 +207,9 @@ def _run_c(driver: Path, kct: str, items: list, tmp_path: Path) -> list[dict]:
     kct_path, script = tmp_path / "bundle.kct", tmp_path / "script.txt"
     kct_path.write_text(kct, encoding="utf-8", newline="\n")
     script.write_text("\n".join(_script_line(i) for i in items) + "\n", encoding="utf-8", newline="\n")
+    # The engine writes UTF-8 JSON; decode it as such, not with the locale's code page.
     proc = subprocess.run([str(driver), str(kct_path), str(script)], capture_output=True,
-                          text=True, timeout=300)
+                          encoding="utf-8", timeout=300)
     assert proc.returncode == 0, proc.stderr
     return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
 
@@ -411,3 +413,218 @@ def test_every_rule_and_message_variant_matches_the_engine(driver, tmp_path):
                      "field.monotonic", "reply.type", "reply.size", "reply.field",
                      "timing.reply_within", "timing.no_reply", "pulse.period", "pulse.missing",
                      "protocol.order", "prio.min", "transport.error"}
+
+
+# ------------------------------------------------------------------- random differential streams
+#
+# Seeded random observation streams, fed to both checkers.  They cover what hand-written scripts
+# miss: out-of-order and unpaired replies, reused corr values, time going backwards, gaps of
+# minutes, timestamps near UINT64_MAX, errno values down to INT32_MIN, NaN/inf/denormal floats,
+# payloads shorter and longer than declared, reply types sent as requests, overflow of the
+# 1024-entry pending table, and contract text with CRLF line endings, tabs and trailing comments.
+
+WIDE_KCT = (
+    "kct 1   # header comment\n"
+    "service\tsvc/wide\twide\n"
+    "msg\tW\ttype 0x4000 size 2 64 reply WR within_us 1 # 1 us deadline\n"
+    "field W a i64 2 range -9223372036854775808 9223372036854775807\n"
+    "field W b u64 10 eq 18446744073709551615\n"
+    "field W c i16 18 range -5 5 monotonic\n"
+    "field W d f32 20 oneof 0.1,0.2,0.5 monotonic\n"
+    "field W e i32 24 eq -1\n"
+    "field W f f64 28 range -1e-300 1e-300\n"
+    "msg N type 0x4001 size 2 2\n"
+    "rmsg WR type 0x4080 size 2 40\n"
+    "field WR s u8 2 range 3 7\n"
+    "field WR t i8 3 eq -4\n"
+    "field WR u u16 4 oneof 9,10\n"
+    "field WR v u32 8\n"
+    "field WR w i64 16\n"
+    "field WR x f32 24 range 1 2\n"
+    "stub WR v $req.a\n"
+    "stub WR w $req.b\n"
+    "stub WR x 1.5\n"
+    "pulse P0 code 0 period_us 1 jitter_us 0\n"
+    "pulse PN code -128\n"
+    "pulse PX code 127 period_us 4294967295000 jitter_us 4294967295000\n"
+    "state initial a\n"
+    "trans a W b\n"
+    "trans b W a\n"
+    "trans b N b\n"
+    "end\n"
+)
+
+FUZZ_BUNDLES = {
+    "demo": (ENGINE / "tests" / "data" / "brake_by_wire.kct").read_text(encoding="utf-8"),
+    "edge_crlf": EDGE_KCT.replace("\n", "\r\n"),
+    "wide": WIDE_KCT,
+    "wide_crlf_tabs": WIDE_KCT.replace(" ", "\t").replace("\n", " \t# trailing\r\n"),
+}
+
+_FLOAT_SPECIALS = (math.nan, math.inf, -math.inf, -0.0, 5e-324, 1.7976931348623157e308, 9.81,
+                   3.4028234663852886e38, 1e39, 1.401298464324817e-45)
+_COMPS = ("fusion", "brake_ctrl", "", "radar", 'k"e\\l\x01é', "x" * 63)
+UINT64_MAX = (1 << 64) - 1
+
+
+class _StreamGen:
+    def __init__(self, contracts, seed: int) -> None:
+        import random
+        self.rng = random.Random(seed)
+        self.contracts = contracts
+        self.t = 0
+        self.next_corr = 0
+        self.open: list[int] = []
+        self.ctr = 0
+        self.items: list = []
+
+    def _time(self) -> int:
+        r = self.rng.random()
+        if r < 0.004:
+            self.t = UINT64_MAX - self.rng.randrange(10**9)          # near the end of time
+        elif r < 0.02 and self.t > 0:
+            self.t = max(self.t - self.rng.randrange(50_000_000), 0)  # backwards
+        elif r < 0.03:
+            self.t += self.rng.randrange(10**6) * 10**6             # gap of up to ~17 minutes
+        elif self.t < UINT64_MAX - 30_000_000:
+            self.t += self.rng.randrange(30_000_000)
+        self.t = min(self.t, UINT64_MAX)
+        return self.t
+
+    def _endpoint(self) -> Endpoint:
+        rng = self.rng
+        prio = -1 if rng.random() < 0.1 else rng.randrange(64)
+        return Endpoint(rng.choice(_COMPS), rng.randrange(-1, 100000), rng.randrange(-1, 64), prio)
+
+    def _payload(self, m) -> bytes:
+        rng = self.rng
+        if m is None:
+            return rng.randbytes(rng.randrange(24))
+        if rng.random() < 0.85:
+            size = m.size_min + rng.randrange(min(m.size_max - m.size_min, 300) + 1)
+        else:
+            size = rng.randrange(300)
+        buf = bytearray(rng.randbytes(size))
+        if size >= 2:
+            struct.pack_into("<H", buf, 0, m.type)
+        for fd in m.fields:
+            if not fd.fits(size) or rng.random() < 0.3:
+                continue
+            choice = rng.random()
+            if fd.eq is not None and choice < 0.6:
+                fd.encode(buf, fd.eq)
+            elif fd.range is not None and choice < 0.5:
+                fd.encode(buf, rng.choice(fd.range))
+            elif fd.oneof and choice < 0.6:
+                fd.encode(buf, rng.choice(fd.oneof))
+            elif fd.is_float and choice < 0.4:
+                fd.write(buf, rng.choice(_FLOAT_SPECIALS))
+            elif fd.monotonic and choice < 0.8:
+                self.ctr += 1 if rng.random() < 0.8 else -rng.randrange(3)
+                fd.write(buf, self.ctr)
+        return bytes(buf)
+
+    def build(self, n: int, burst: bool) -> list:
+        rng = self.rng
+        for _ in range(n):
+            svc = rng.choice(self.contracts.services) if rng.random() < 0.88 else None
+            name = svc.name if svc else "unknown/svc"
+            msgs = list(svc.messages.values()) if svc else []
+            r = rng.random()
+            if r < 0.40:
+                m = rng.choice(msgs) if msgs and rng.random() < 0.9 else None
+                if self.open and rng.random() < 0.1:
+                    corr = rng.choice(self.open)                        # corr reuse
+                elif rng.random() < 0.02:
+                    corr = rng.randrange(UINT64_MAX + 1)
+                else:
+                    self.next_corr += 1
+                    corr = self.next_corr
+                self.open.append(corr)
+                self.items.append(("obs", Observation(OBS_SEND, self._time(), name, self._endpoint(),
+                                                      self._endpoint(), corr=corr,
+                                                      data=self._payload(m))))
+            elif r < 0.75:
+                m = rng.choice(msgs) if msgs and rng.random() < 0.9 else None
+                kind = OBS_ERROR if rng.random() < 0.08 else OBS_REPLY
+                status = -rng.randrange(400) if rng.random() < 0.1 else rng.randrange(16)
+                if rng.random() < 0.01:
+                    status = -(1 << 31)
+                if self.open and rng.random() < 0.9:
+                    corr = self.open.pop(rng.randrange(len(self.open)))  # out of order
+                else:
+                    corr = rng.randrange(UINT64_MAX + 1)
+                data = b"" if kind == OBS_ERROR and rng.random() < 0.5 else self._payload(m)
+                self.items.append(("obs", Observation(kind, self._time(), name, self._endpoint(),
+                                                      self._endpoint(), corr=corr, status=status,
+                                                      data=data)))
+            elif r < 0.92:
+                pulses = svc.pulses if svc else []
+                if pulses and rng.random() < 0.85:
+                    code = rng.choice(pulses).code
+                elif rng.random() < 0.1:
+                    code = rng.randrange(-(1 << 31), 1 << 31)
+                else:
+                    code = rng.randrange(-128, 128)
+                self.items.append(("obs", Observation(OBS_PULSE, self._time(), name, self._endpoint(),
+                                                      pulse_code=code,
+                                                      pulse_value=rng.randrange(-(1 << 31), 1 << 31))))
+            elif r < 0.99:
+                now = self._time() if rng.random() < 0.9 else rng.randrange(UINT64_MAX + 1)
+                self.items.append(("tick", now))
+            elif svc is not None and msgs:
+                self.items.append(("stub", (svc.name, self._payload(rng.choice(msgs)))))
+        if burst:                                     # overflow the 1024-entry pending table
+            svc = self.contracts.services[0]
+            first = next(m for m in svc.messages.values() if not m.is_reply)
+            for i in range(1100):
+                self.items.append(("obs", Observation(OBS_SEND, self._time(), svc.name, CLIENT,
+                                                      SERVER, corr=(1 << 40) + i,
+                                                      data=struct.pack("<H", first.type))))
+            for i in range(0, 1100, 3):
+                self.items.append(("obs", Observation(OBS_REPLY, self._time(), svc.name, CLIENT,
+                                                      SERVER, corr=(1 << 40) + i, data=b"")))
+        self.items.append(("tick", self.t))
+        return self.items
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+@pytest.mark.parametrize("bundle", sorted(FUZZ_BUNDLES))
+def test_random_observation_streams_match_the_engine(driver, tmp_path, bundle, seed):
+    kct = FUZZ_BUNDLES[bundle]
+    items = _StreamGen(parse_kct(kct), seed * 7919 + len(bundle)).build(1500, burst=seed == 3)
+    c_events = _run_c(driver, kct, items, tmp_path)
+    py_events = _run_py(kct, items)
+    _assert_same(c_events, py_events)
+    assert sum(1 for e in c_events if e.get("kind") == "violation") > 20
+
+
+def test_saturating_time_arithmetic_matches_the_engine(driver, tmp_path):
+    """Timestamps near UINT64_MAX and differences beyond INT64_MAX: deadlines saturate rather
+    than wrap (no timing.no_reply stamped before its request, none fired early), latencies and
+    pulse intervals clamp to INT64_MAX instead of turning negative."""
+    kct = FUZZ_BUNDLES["demo"]
+    init = struct.pack("<HH", 0x2000, 1)
+    ack = struct.pack("<HHI", 0x2081, 0, 0)
+    items = [
+        ("obs", Observation(OBS_SEND, UINT64_MAX - 1000, "keel_demo/brake_ctrl", CLIENT, SERVER,
+                            corr=1, data=init)),
+        ("tick", 1000),                     # a wrapped deadline would fire here
+        ("tick", UINT64_MAX),               # the saturated one fires here
+        ("obs", Observation(OBS_SEND, 5, "keel_demo/brake_ctrl", CLIENT, SERVER, corr=2, data=init)),
+        ("obs", Observation(OBS_REPLY, UINT64_MAX, "keel_demo/brake_ctrl", CLIENT, SERVER, corr=2,
+                            data=ack)),
+        ("obs", Observation(OBS_PULSE, 0, "keel_demo/fusion", CLIENT, pulse_code=1)),
+        ("obs", Observation(OBS_PULSE, UINT64_MAX, "keel_demo/fusion", CLIENT, pulse_code=1)),
+        ("obs", Observation(OBS_PULSE, UINT64_MAX - 5, "keel_demo/fusion", CLIENT, pulse_code=1)),
+        ("tick", UINT64_MAX),
+    ]
+    c_events = _run_c(driver, kct, items, tmp_path)
+    _assert_same(c_events, _run_py(kct, items))
+    no_reply = [e for e in c_events if e.get("rule") == "timing.no_reply"]
+    assert [e["t_ns"] for e in no_reply] == [UINT64_MAX]
+    reply = next(e for e in c_events if e.get("kind") == "reply")
+    assert reply["latency_ns"] == (1 << 63) - 1
+    assert any(e.get("rule") == "timing.reply_within" for e in c_events)
+    intervals = [e.get("interval_ns") for e in c_events if e.get("kind") == "pulse"]
+    assert intervals == [None, (1 << 63) - 1, 0]

@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from keel.client import AgentClient, AgentError, parse_target
+from keel.events import MalformedEvent, normalize_event
 from keel.verdict import evaluate
 from keel.workspace import Workspace, WorkspaceError
 
@@ -127,7 +128,18 @@ def execute_run(ws: Workspace, scenario_name: str, target: str, run_id: str | No
         watcher.start()
 
         trace_available = False
-        for ev in client.events(deadline=abort_at):
+        dropped = 0
+        for raw in client.events(deadline=abort_at):
+            try:
+                ev = normalize_event(raw)
+            except MalformedEvent as exc:
+                # Not storable (no seq). Keep going: one bad line must not lose the whole run.
+                dropped += 1
+                if dropped <= 5:
+                    log.warning("run %s: dropped an event from the agent: %s", run_id, exc)
+                if raw.get("kind") != "run_end":
+                    continue
+                raise AgentError(f"agent sent run_end without an integer seq: {str(raw)[:120]}")
             events.append(ev)
             store.add_event(run_id, ev)
             if ev.get("kind") == "trace" and (ev.get("state") == "stopped" or ev.get("nbytes")):
@@ -150,15 +162,36 @@ def execute_run(ws: Workspace, scenario_name: str, target: str, run_id: str | No
                 log.warning("could not fetch kernel trace for %s: %s", run_id, exc)
 
         verdict = evaluate(model, events)
+        if dropped:
+            # Evidence is incomplete (a dropped event may have been a violation): never pass.
+            verdict["dropped_events"] = dropped
+            verdict["expectations"].append({
+                "text": "every event from the agent was well-formed", "passed": False,
+                "detail": f"{dropped} event{'s' if dropped != 1 else ''} without an integer seq "
+                          f"could not be stored; evidence is incomplete", "evidence": []})
+            verdict["passed"] = False
+            failed = sum(1 for r in verdict["expectations"] if not r["passed"])
+            verdict["summary"] = f"FAIL: {failed} of {len(verdict['expectations'])} expectations failed"
         store.finish_run(run_id, verdict)
         return run_id
-    except (AgentError, OSError, ValueError, ImportError) as exc:
-        verdict = evaluate(model, events)
+    except Exception as exc:
+        # Whatever went wrong (agent disconnect, garbage, a bug here), the stored run must end
+        # up finished with an error verdict - never left looking like it is still running.
+        expected = isinstance(exc, (AgentError, OSError, ValueError, ImportError))
+        if not expected:
+            log.exception("run %s crashed", run_id)
+        try:
+            verdict = evaluate(model, events)
+        except Exception:
+            verdict = {"expectations": [], "violations": 0}
         verdict["passed"] = False
-        verdict["error"] = str(exc)
-        verdict["summary"] = f"ERROR: {exc}"
-        store.finish_run(run_id, verdict)
-        raise RunError(f"run {run_id} failed: {exc}") from exc
+        verdict["error"] = str(exc) if expected else f"{type(exc).__name__}: {exc}"
+        verdict["summary"] = f"ERROR: {verdict['error']}"
+        try:
+            store.finish_run(run_id, verdict)
+        except Exception:
+            log.exception("could not record the failure of run %s", run_id)
+        raise RunError(f"run {run_id} failed: {verdict['error']}") from exc
     finally:
         watcher_done.set()
         if client is not None:

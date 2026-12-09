@@ -48,7 +48,12 @@ export function useTheme(): [Theme, () => void] {
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'));
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem('keel.theme', theme); } catch { /* private mode */ }
   }, [theme]);
-  return [theme, () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))];
+  // Only an explicit toggle is remembered; until then the page follows the OS preference.
+  const toggle = () => setTheme((t) => {
+    const next = t === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('keel.theme', next); } catch { /* private mode */ }
+    return next;
+  });
+  return [theme, toggle];
 }

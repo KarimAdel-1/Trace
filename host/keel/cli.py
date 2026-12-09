@@ -111,6 +111,35 @@ def _workspace(args, style: Style):
         raise SystemExit(EXIT_ERROR)
 
 
+def _target_hint(target: str, error: str) -> list[str]:
+    """Actionable next steps when a QNX target cannot be reached."""
+    from keel.client import DEFAULT_PORT, parse_target
+    try:
+        host, port = parse_target(target)
+    except ValueError:
+        return ["targets are 'sim' or host[:port] of keel-agent, e.g. 127.0.0.1:7878"]
+    low = error.lower()
+    hints = []
+    if host.startswith("10.0.2."):
+        hints.append(f"{host} is the QEMU guest's own address; with QEMU user networking the host cannot "
+                     f"reach it. Forward the agent port instead (-netdev user,id=n0,hostfwd=tcp::{port}-:"
+                     f"{DEFAULT_PORT}) and use --target 127.0.0.1:{port}")
+    if "refused" in low or "10061" in low or "actively refused" in low:
+        hints.append(f"nothing is listening on {host}:{port}: start the agent on the target "
+                     f"(/tmp/keel/keel-agent -v) and, for QEMU, forward the port: "
+                     f"hostfwd=tcp::{port}-:{DEFAULT_PORT}")
+    elif "timed out" in low or "unreachable" in low or "10060" in low:
+        hints.append(f"{host}:{port} did not answer: check the address, the target's network and any "
+                     f"firewall; for QEMU user networking forward the agent port "
+                     f"(hostfwd=tcp::{port}-:{DEFAULT_PORT}) and use --target 127.0.0.1:{port}")
+    elif "getaddrinfo" in low or "name or service" in low or "11001" in low:
+        hints.append(f"cannot resolve host name '{host}'")
+    elif "closed the connection" in low and port != DEFAULT_PORT:
+        hints.append(f"something answered on {host}:{port} but it is not keel-agent (default port {DEFAULT_PORT})")
+    hints.append(f"check connectivity: keel doctor --target {target}   (no target? use --target sim)")
+    return hints
+
+
 def _resolve_run(ws, ref: str, style: Style) -> str:
     """Exact run id, unique prefix, or 'latest'."""
     store = ws.store
@@ -421,17 +450,41 @@ def cmd_run(args, style: Style) -> int:
     ws = _workspace(args, style)
     entry = ws.scenario(args.scenario)
     if entry is None:
-        names = ", ".join(s.name for s in ws.scenarios()) or "none"
-        _err(style, f"unknown scenario '{args.scenario}' (available: {names})")
+        scenarios = ws.scenarios()
+        if not scenarios:
+            _err(style, f"unknown scenario '{args.scenario}': the workspace {ws.root} has no scenarios")
+            print(style("  hint: run from a workspace directory or pass one with -w, e.g. "
+                        "keel run nominal -w examples/brake-by-wire", "dim"), file=sys.stderr)
+            return EXIT_ERROR
+        names = [s.name for s in scenarios]
+        import difflib
+        close = difflib.get_close_matches(args.scenario, names, n=1)
+        _err(style, f"unknown scenario '{args.scenario}'" + (f" - did you mean '{close[0]}'?" if close else "")
+             + f" (available: {', '.join(names)})")
         return EXIT_ERROR
     if not entry.result.ok:
         _print_diagnostics(style, entry.result.diagnostics, ws.relpath(entry.path))
         _err(style, f"scenario '{args.scenario}' does not compile")
         return EXIT_ERROR
     model = entry.result.model
-    run_id = args.run_id or new_run_id(model["name"])
-    target = args.target
+    target = args.target.strip()
     sim = target == "sim"
+    if not sim:
+        from keel.client import parse_target
+        try:
+            parse_target(target)
+        except ValueError as exc:
+            _err(style, f"{exc}; use 'sim' or host[:port] of keel-agent, e.g. 127.0.0.1:7878")
+            return EXIT_ERROR
+    if args.run_id is not None:
+        import re
+        if not re.match(r"^[A-Za-z0-9_-]{1,40}$", args.run_id):
+            _err(style, f"invalid --run-id '{args.run_id}': use [A-Za-z0-9_-], at most 40 characters")
+            return EXIT_ERROR
+        if ws.store.get_run(args.run_id) is not None:
+            _err(style, f"run id '{args.run_id}' is already recorded in this workspace; choose another")
+            return EXIT_ERROR
+    run_id = args.run_id or new_run_id(model["name"])
     _out(f"{style('KEEL', 'bold')}  run {style(model['name'], 'bold')} {style.sym('arrow')} "
          f"{style(target, 'cyan')}" + (style("  [SIMULATED]", "yellow", "bold") if sim else ""))
     if model.get("description"):
@@ -475,9 +528,9 @@ def cmd_run(args, style: Style) -> int:
         _print_verdict(style, verdict)
     if "error" in outcome:
         _err(style, outcome["error"])
-        if target != "sim":
-            _out(style("  hint: is keel-agent running on the target and reachable? try: keel doctor "
-                       f"--target {target}", "dim"))
+        if target != "sim" and not (run or {}).get("event_count"):
+            for hint in _target_hint(target, outcome["error"]):
+                _out(style(f"  hint: {hint}", "dim"))
         return EXIT_ERROR
     _out()
     _out(style(f"  evidence  keel show {run_id}", "grey"))
@@ -677,8 +730,12 @@ def cmd_doctor(args, style: Style) -> int:
             detail = f"{ws.root}: {len(contracts)} contracts, {len(scenarios)} scenarios"
             report(not bad, "workspace", detail + (f"; failing to compile: {', '.join(bad)}" if bad else ""))
         try:
+            if not (ws.keel_dir / "keel.db").exists():     # doctor must not create runtime data
+                raise FileNotFoundError
             n = len(ws.store.list_runs())
             report(True, "evidence store", f"{ws.store.db_path} ({n} runs)")
+        except FileNotFoundError:
+            report(True, "evidence store", f"{ws.keel_dir / 'keel.db'} (created by the first run)")
         except Exception as exc:
             report(False, "evidence store", f"cannot open: {exc}")
     except WorkspaceError as exc:
@@ -690,6 +747,15 @@ def cmd_doctor(args, style: Style) -> int:
             report(True, label, "available")
         except ImportError as exc:
             report(None, label, f"not available ({exc})")
+    try:
+        from keel.server import static
+        if static.resolve("/index.html") is not None:
+            report(True, "studio web app", f"built ({static.STATIC_DIR})")
+        else:
+            report(None, "studio web app", "not built - keel serve offers the API only; "
+                                           "build it with: cd studio && npm install && npm run build")
+    except ImportError:
+        pass
 
     # The key's value is never printed, only whether it is present.
     key_set = bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
@@ -723,6 +789,8 @@ def cmd_doctor(args, style: Style) -> int:
                                              f"({info.get('hostname', '?')}){sim}")
         except (AgentError, ValueError) as exc:
             report(False, f"target {target}", str(exc))
+            for hint in _target_hint(target, str(exc))[:-1]:
+                _out(style(f"      hint: {hint}", "dim"))
     if not targets:
         report(None, "target", "none checked (use --target host:port, default agent port 7878)")
     _out(style("all good" if not problems else f"{problems} problem{'s' if problems != 1 else ''} found",

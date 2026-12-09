@@ -1,0 +1,161 @@
+# Devpost submission text
+
+Copy each section into the matching Devpost field. Before submitting, replace every
+`[[placeholder]]` and update "What's next" and the verification line with what has actually
+run on QNX by then.
+
+---
+
+## Project name
+
+Keel
+
+## Tagline
+
+Contract-based integration validation for QNX 8.0: declare how components talk, check it on the
+target, keep the evidence, and turn every failure into a regression test.
+
+## Category
+
+Developer Tooling & Host Tools
+
+## Inspiration
+
+QNX systems are built from separate processes that communicate through synchronous message
+passing. In practice those processes come from different teams and arrive at different times,
+and the interface between them is a struct in a header plus assumptions nobody wrote down: legal
+message order, value ranges, reply deadlines, and the priority a client must send at.
+
+The last one is specific to QNX and easy to miss. A server thread that receives a message runs
+at the client's priority. That is priority inheritance, and it is usually what you want. But it
+means a low-priority client can make a high-priority service slow, and the failure shows up only
+when the whole system is integrated and loaded.
+
+QNX already gives developers excellent inspection tools: Momentics, System Profiler, the VS Code
+Toolkit. They show what happened. We wanted a tool that states what *should* happen at the
+integration level, checks it automatically on the target, and keeps the proof.
+
+## What it does
+
+- **Contracts.** One YAML file per service describes its messages: type ids, byte layout, field
+  constraints (`eq`, `range`, `oneof`, `monotonic`), sizes, reply type and deadline, minimum
+  sender priority, pulse period and jitter, and a protocol state machine. The compiler reports
+  errors with line numbers.
+- **Observation without code changes.** A shim library is `LD_PRELOAD`ed into unmodified
+  component binaries and records every `MsgSend`, `MsgReceive`, `MsgReply` and pulse, with
+  timestamps, thread priority and payload, into shared memory.
+- **Deterministic checking.** An agent on the target feeds those records to a portable C99 engine
+  that applies 16 rules and emits violations, each citing the events that prove it.
+- **Stubs and faults.** The agent can stand in for a service that does not exist yet, replying as
+  its contract says. Scenarios can inject delays, drops, corrupted fields and duplicates.
+- **Kernel-trace correlation.** The agent runs `tracelogger` and writes scenario steps and
+  violations into the trace as user events, so the `.kev` opened in System Profiler lines up with
+  Keel's evidence.
+- **Regressions in one click.** A failing run becomes a scenario that fails while the defect is
+  present and passes once it is fixed.
+- **Keel Studio.** A local web app with a live swimlane timeline, latency-against-deadline bars,
+  a violation inspector with raw and decoded bytes, run history and an HTML evidence report.
+- **Optional AI assist.** Claude drafts contracts from requirements or C headers and explains
+  violations. Every claim must cite evidence events, and the citations are checked by code. The
+  AI never decides pass or fail.
+
+The demo is a fictional brake-by-wire system. With `fusion` at priority 10 and a priority-30
+CPU hog, `brake_ctrl` inherits priority 10, gets preempted, and its acknowledgement misses the
+5 ms contract deadline. Keel reports `timing.reply_within` and `prio.min` with evidence. The fix
+is to run `fusion` at priority 40, and the generated regression confirms it.
+
+## How we built it
+
+- **Target side (C, QNX SDP 8.0, `qcc`):** `keel-agent` (TCP control, a 1 ms SCHED_FIFO drain
+  thread, stub servers, replay, fault table, `tracelogger` control), `libkeel-shim.so` (an
+  `LD_PRELOAD` interposer for the 16 `MsgSend` variants, `MsgReceive*`, `MsgReply*`, `MsgError*`,
+  `MsgSendPulse*` and `name_*`), and a lock-free multi-producer shared-memory ring as the
+  shim/agent ABI. A static probe library covers statically linked components.
+- **Engine (portable C99):** `libkeel-engine` parses compiled contracts and checks observations.
+  No OS calls, no global state, so the same sources run in the agent and in host unit tests under
+  `-Werror` and UBSan.
+- **Host (Python 3.10+, PyYAML only):** contract and scenario compilers to compact line formats,
+  the agent protocol client, an SQLite evidence store, deterministic verdicts, regression
+  generation, standalone HTML reports, an HTTP/SSE server, and a simulator that speaks the exact
+  agent protocol.
+- **Studio (React + TypeScript + Vite):** built once and shipped inside the Python package, so
+  users need no Node.
+- **AI (Anthropic Claude):** structured JSON output, a bounded evidence pack, and a validation
+  pass that drops citations outside the pack and downgrades uncited hypotheses.
+- **Verification without hardware:** a parity test runs the same observations through the C
+  engine and the Python simulator's checker and requires identical events. CI runs 333 Python
+  tests, the engine suite, a strict syntax check of all QNX sources and the Studio build.
+
+## Challenges we ran into
+
+- **Measuring latency without distorting it.** A proxy process would add a hop and change the
+  scheduling we were trying to observe. Interposing in the client's own address space and writing
+  to a non-blocking ring keeps the measured round trip the real one; a full ring counts lost
+  records instead of blocking the caller.
+- **Not counting a message twice.** When both client and server are observed, both see the same
+  exchange. The shim records full records on the client side and only the exact reply length on
+  the server side, and the agent pairs them.
+- **Building QNX code before having QNX.** We wrote the target code from the SDP 8.0 documentation
+  and checked it on the host against minimal stub headers, while keeping the checker itself
+  portable so most of the logic could be tested for real.
+- **Keeping AI honest.** A language model will happily cite an event that does not exist. Our
+  answer was to validate every citation in code and make the UI say "hypothesis" every time.
+
+## Accomplishments that we're proud of
+
+- The defect in the demo is real QNX behaviour, priority inheritance, not a contrived bug, and a
+  one-line contract (`min_sender_priority: 15`) catches its cause, not only its symptom.
+- Pass/fail is fully deterministic and every verdict line carries the event numbers that decided
+  it.
+- The simulator and the C engine are held to the same output by a test, so simulator demos
+  exercise the same rules the target runs.
+- Keel complements QNX's own tools: its markers go into the `.kev` that System Profiler opens.
+- Zero-setup host install: `pip install -e host` and three commands to see the whole story.
+
+## What we learned
+
+- How QNX message passing, pulses and priority inheritance interact under load, and how much an
+  integration failure depends on scheduling rather than on any single component.
+- That a contract format is only useful if its diagnostics are precise: line numbers, warnings
+  for the QNX `_IO_*` message range, unreachable protocol states.
+- That AI fits developer tooling best as a labelled assistant over deterministic evidence, not as
+  a judge.
+
+## What's next
+
+- Run and record the full scenario set on QNX 8.0 under QEMU x86_64 and on a Raspberry Pi 5, and
+  publish the measured latencies ([[update with results]]).
+- Contracts generated from existing resource-manager and message headers in bulk.
+- A Momentics / VS Code Toolkit integration that opens the `.kev` at the timestamp of a selected
+  violation.
+- Coverage of `MsgDeliverEvent`, `MsgRead`/`MsgWrite` and resource-manager (`_IO_*`) traffic.
+- CI on a QNX target: run regressions on every commit and fail the build on a contract violation.
+
+## Built with
+
+`c` · `qnx-sdp-8.0` · `qcc` · `qnx-neutrino-message-passing` · `tracelogger` · `system-profiler` ·
+`python` · `pyyaml` · `sqlite` · `react` · `typescript` · `vite` · `anthropic-claude` · `zig`
+(host-side C testing) · `qemu` · `raspberry-pi-5` · `github-actions`
+
+## Why "Developer Tooling & Host Tools"
+
+Keel is a tool for QNX developers. Its host side (CLI, Studio, evidence store, reports,
+simulator) runs on Windows, Linux and macOS and drives a small agent on the QNX target over TCP.
+It targets the integration phase, which existing QNX tools inspect but do not specify or check,
+and it is designed to sit next to Momentics, System Profiler and the VS Code Toolkit rather than
+replace them.
+
+## Links
+
+- Repository: [[repository URL]]
+- Demo video (under 3 minutes): [[video URL]]
+- Setup on QNX 8.0: `docs/QNX_SETUP.md`
+- Evidence map for judges: `docs/JUDGING.md`
+
+## Honesty statement (keep in the description)
+
+Everything on the host is built and tested, and the CI workflow runs the same checks. [[As of submission: state exactly which
+scenarios ran on QEMU x86_64 and on Raspberry Pi 5, or "the QNX build and target runs had not
+been completed at submission time".]] Simulator output is labelled SIMULATED wherever it appears.
+The brake-by-wire system is fictional; Keel is an engineering tool and makes no safety-
+certification claims.

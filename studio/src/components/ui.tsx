@@ -27,6 +27,22 @@ export function AiBadge({ model }: { model?: string | null }) {
   );
 }
 
+/** Shown wherever an AI feature is unavailable: what it would do and exactly how to switch it on. */
+export function AiOffNotice({ feature }: { feature: string }) {
+  return (
+    <div className="ai-off">
+      <div className="ai-off-head"><span className="badge badge-neutral">AI assist off</span>
+        <span className="muted">{feature} needs Claude. It is optional: every verdict is computed without AI.</span>
+      </div>
+      <ol className="ai-off-steps">
+        <li>Install the optional SDK: <code>pip install anthropic</code></li>
+        <li>Set <code>ANTHROPIC_API_KEY</code> in the shell that runs Keel</li>
+        <li>Restart <code>keel serve</code>, then check with <code>keel doctor</code></li>
+      </ol>
+    </div>
+  );
+}
+
 export function VerdictPill({ passed, running, interrupted }: { passed: boolean | null; running?: boolean; interrupted?: boolean }) {
   if (running) {
     return <span className="verdict-pill running"><span className="dot" style={{ animation: 'pulse 1.4s infinite' }} /> RUNNING</span>;

@@ -56,15 +56,27 @@ def _line(node: Node) -> int:
     return node.start_mark.line + 1
 
 
+MAX_NODES = 200_000      # values built per document; aliases (*ref) count each time they expand
+
+
+class _TooLarge(Exception):
+    pass
+
+
 class _Builder:
     def __init__(self, sink: DiagnosticSink) -> None:
         self.sink = sink
         self.constructor = SafeConstructor()
         self.depth = 0
+        self.nodes = 0
 
     def build(self, node: Node) -> Any:
         self.depth += 1
+        self.nodes += 1
         try:
+            if self.nodes > MAX_NODES:
+                # "Billion laughs": a few lines of nested aliases expand to 10^8+ values.
+                raise _TooLarge(_line(node))
             if self.depth > 64:
                 self.sink.error(_line(node), "document nested too deeply")
                 return None
@@ -131,10 +143,18 @@ def load_located(text: str, sink: DiagnosticSink) -> Any:
     except yaml.YAMLError as exc:
         sink.error(None, f"YAML error: {exc}")
         return None
+    except RecursionError:
+        sink.error(None, "YAML error: document nested too deeply")
+        return None
     if node is None:
         sink.error(1, "document is empty")
         return None
-    return _Builder(sink).build(node)
+    try:
+        return _Builder(sink).build(node)
+    except _TooLarge as exc:
+        sink.error(exc.args[0], f"document too large: more than {MAX_NODES} values after expanding "
+                                f"aliases (*refs)")
+        return None
 
 
 # ---------------------------------------------------------------------------- value helpers

@@ -1,0 +1,98 @@
+# Keel CI: everything that can be checked without QNX SDP 8.0.
+# QNX builds (qcc) and on-target runs are not part of CI; see docs/QNX_SETUP.md.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  host-python:
+    name: host tools (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # zig lets test_event_shapes / test_sim_engine_parity build the C engine and compare
+      # its events with the simulator's (they skip without it).
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Install
+        run: python -m pip install -e "host[test]"
+      - name: pytest
+        working-directory: host
+        run: python -m pytest -q
+      - name: CLI smoke test on the simulator
+        working-directory: examples/brake-by-wire
+        env:
+          KEEL_SIM_SPEED: "20"
+        run: |
+          keel check
+          keel run nominal --target sim --no-color
+          # The demo story: priority_inversion must FAIL (exit 1), priority_fixed must pass.
+          set +e; keel run priority_inversion --target sim --no-color; rc=$?; set -e
+          test "$rc" -eq 1
+          keel run priority_fixed --target sim --no-color
+
+  engine:
+    name: C engine (zig cc, strict + UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Engine unit tests and kct-check
+        run: sh target/engine/host_test.sh
+
+  target-host-checks:
+    name: target sources (syntax check + agent unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      # Same zig invocations as target/syntax_check.ps1 -Strict and
+      # target/agent/tests/run_tests.ps1 (those scripts use Windows path separators).
+      - name: Syntax check against target/compat stubs (-Werror)
+        run: sh .github/scripts/target_checks.sh syntax
+      - name: Agent unit tests (ring, faults, KST, kidx, JSON)
+        run: sh .github/scripts/target_checks.sh agent
+
+  studio:
+    name: Keel Studio build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - name: npm ci
+        working-directory: studio
+        run: npm ci
+      - name: Typecheck and build
+        working-directory: studio
+        run: npm run build
+      - name: Built output exists
+        run: test -f host/keel/server/static/index.html

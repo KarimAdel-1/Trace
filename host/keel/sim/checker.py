@@ -53,6 +53,8 @@ LIST_CAP = 80               # char allowed[80] / from[80] in check_protocol
 ONEOF_SET_CAP = 96          # char set[96] used for oneof sets
 PENDING_MAX = 1024          # KEEL_PENDING_MAX: outstanding sends tracked at once
 NO_REPLY_MIN_GRACE_NS = 100_000_000
+UINT64_MAX = (1 << 64) - 1
+INT64_MAX = (1 << 63) - 1
 
 #: QNX 8.0 ``<errno.h>`` names the engine prints for a failed MsgSend.
 QNX_ERRNO_NAMES = {
@@ -229,6 +231,16 @@ def _list_add_unique(items: str, ident: str, cap: int = LIST_CAP) -> str:
     return f"{items}, {ident}" if items else ident
 
 
+def _sat_add(a: int, b: int) -> int:
+    """``sat_add``: timestamps are uint64 in the engine and saturate instead of wrapping."""
+    return min(a + b, UINT64_MAX)
+
+
+def _elapsed(t_from: int, t_to: int) -> int:
+    """``elapsed_ns``: non-negative duration (0 when time went backwards), clamped to int64."""
+    return min(max(t_to - t_from, 0), INT64_MAX)
+
+
 def _read_type(data: bytes) -> int:
     return struct.unpack_from("<H", data, 0)[0] if len(data) >= 2 else 0
 
@@ -396,7 +408,7 @@ class Checker:
         expire = 0
         if m is not None and m.within_us and m.reply:
             w = m.within_us * 1000
-            expire = o.t_ns + w + max(w, NO_REPLY_MIN_GRACE_NS)
+            expire = _sat_add(o.t_ns, w + max(w, NO_REPLY_MIN_GRACE_NS))
         if o.corr not in self._pending and len(self._pending) >= PENDING_MAX:
             oldest = min(self._pending.values(), key=lambda p: p.seq)   # replies are being lost
             del self._pending[oldest.corr]
@@ -495,7 +507,7 @@ class Checker:
         rtype = 0 if failed else _read_type(data)
         req = pe.msg if (pe is not None and svc is not None) else None
         got = svc.reply_by_type(rtype) if (svc is not None and not failed and len(data) >= 2) else None
-        latency = max(o.t_ns - pe.t_send, 0) if pe is not None else None
+        latency = _elapsed(pe.t_send, o.t_ns) if pe is not None else None
         decoded, values = self._decoded(got, data)
         self.stats.replies += 1
         # The reply travels server -> client; the client cannot know the server's thread.
@@ -556,7 +568,7 @@ class Checker:
                         "code": o.pulse_code, "value": o.pulse_value, "src": o.src.src()}
         interval = None
         if st is not None and st.seen:
-            interval = max(o.t_ns - st.last_t, 0)
+            interval = _elapsed(st.last_t, o.t_ns)
             fields["interval_ns"] = interval
         self.stats.pulses += 1
         e = self._base("pulse", o.t_ns, fields)

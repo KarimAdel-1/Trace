@@ -481,11 +481,25 @@ static void err_buffer_handling(void)
     keel_contracts_free(c);
 }
 
+/* A UTF-8 byte order mark (Windows editors, PowerShell's UTF-8 encoding) is skipped; one that
+ * is not at the very start is an ordinary byte and still an error. */
+static void parse_bom(void)
+{
+    keel_contracts *c = parse_ok("\xEF\xBB\xBFkct 1\r\nservice svc/b b\r\nmsg M type 0x200 size 2 2\r\nend\r\n");
+    if (c != NULL) {
+        CHECK_INT(keel_contracts_service_count(c), 1);
+        keel_contracts_free(c);
+    }
+    CHECK_CONTAINS(parse_err("\xEF\xBB\xBF"), "line 1: empty input");
+    CHECK_CONTAINS(parse_err("kct 1\n\xEF\xBB\xBFservice a b\nend\n"), "line 2: unknown directive");
+}
+
 void suite_parse(void)
 {
     RUN(parse_protocol_example);
     RUN(parse_demo_two_services);
     RUN(parse_lexical_variants);
+    RUN(parse_bom);
     RUN(parse_empty_contract_set);
     RUN(parse_at_limits);
     RUN(err_structure);

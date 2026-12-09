@@ -10,6 +10,8 @@
     2. UBSan build    same flags plus -fsanitize=undefined (trap-free, reports and aborts),
                       run the test suite again
     3. kct-check      build the KCT validator CLI and smoke-test it on tests/data
+    4. fuzz           tests/fuzz/fuzz_engine.c, seeded (reproducible), under UBSan when
+                      available, with guard pages behind every input buffer
 
   Exit code 0 iff every build succeeds and every check passes.
 
@@ -18,10 +20,15 @@
 
 .PARAMETER NoSanitize
   Skip the UBSan build (e.g. on a host where zig's sanitizer runtime is unavailable).
+
+.PARAMETER FuzzIterations
+  Iterations of the fuzz harness (default 20000, about 15 s; 0 skips it). A long run:
+  -FuzzIterations 300000, or run <OutDir>\fuzz_engine.exe <iterations> <seed> directly.
 #>
 param(
     [string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'keel_engine_tests'),
-    [switch]$NoSanitize
+    [switch]$NoSanitize,
+    [int]$FuzzIterations = 20000
 )
 $ErrorActionPreference = 'Stop'
 $engine = $PSScriptRoot
@@ -38,11 +45,13 @@ function Find-Zig {
     return $null
 }
 
-# Run zig cc; returns $true on success. Compiler output is shown as-is.
+# Run zig cc; returns $true on success. Compiler output goes to the host, not the pipeline:
+# as pipeline output it became part of the return value, and a non-empty array is truthy, so
+# a failed build that printed diagnostics passed as a success and hid them.
 function Invoke-ZigCc([string[]]$ccArgs) {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    & $script:zig cc @ccArgs 2>&1 | ForEach-Object { "$_" }
+    & $script:zig cc @ccArgs 2>&1 | ForEach-Object { Write-Host "$_" }
     $ok = ($LASTEXITCODE -eq 0)
     $ErrorActionPreference = $saved
     return $ok
@@ -97,6 +106,22 @@ if ($badRc -ne 1 -or ("$msg" -notmatch "line 6: unknown field type 'u24'")) {
     Fail "kct-check on an invalid bundle: exit $badRc, output: $msg"
 }
 Write-Host "kct-check correctly rejected bad_field_type.kct: $msg"
+
+# 4. fuzz harness (own main(); links test_util.c for the JSON validator)
+if ($FuzzIterations -gt 0) {
+    Step "fuzz ($FuzzIterations iterations)"
+    $fz = Join-Path $OutDir "fuzz_engine$ext"
+    $fuzzFlags = if ($NoSanitize) { @('-O2') } else {
+        @('-O1', '-g', '-fsanitize=undefined', '-fno-sanitize-trap=undefined',
+          '-fno-sanitize-recover=undefined')
+    }
+    if (-not (Invoke-ZigCc ($common + $fuzzFlags + @('-o', $fz) + $engineSrcs +
+                            @("$engine\tests\test_util.c", "$engine\tests\fuzz\fuzz_engine.c")))) {
+        Fail 'fuzz build'
+    }
+    & $fz $FuzzIterations
+    if ($LASTEXITCODE -ne 0) { Fail 'fuzz harness' }
+}
 
 Write-Host "ALL ENGINE CHECKS PASSED  (kct-check: $kc)" -ForegroundColor Green
 exit 0

@@ -12,7 +12,11 @@
  * System Profiler shows Keel's evidence on the same timeline as scheduling and IPC.
  * TraceEvent() is harmless when no trace is running.
  *
- * Requires PROCMGR_AID_TRACE (root has it).
+ * tracelogger needs PROCMGR_AID_TRACE (root has it). Inserting user events with
+ * _NTO_TRACE_INSERTUSRSTREVENT does not (QNX 8.0 TraceEvent() reference).
+ *
+ * tracelogger flags (8.0 utilities reference): -w wide events, -n 0 unlimited iterations
+ * (the default stops after 32 buffers), -s <seconds> logging duration, -f <file> output.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -27,6 +31,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <sys/neutrino.h>   /* TraceEvent() synopsis lists both headers */
 #include <sys/trace.h>
 
 #include "agent.h"
