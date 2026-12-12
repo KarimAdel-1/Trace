@@ -1,8 +1,8 @@
 /*
- * registry.c - the "keel/agent" channel.
+ * registry.c - the "trace/agent" channel.
  *
- * Every libkeel-shim instance name_open()s this service from its constructor and sends
- * one KEEL_MSG_REGISTER message; the agent maps that process's ring and replies. The
+ * Every libtrace-shim instance name_open()s this service from its constructor and sends
+ * one TRC_MSG_REGISTER message; the agent maps that process's ring and replies. The
  * thread follows the usual QNX server pattern: _IO_CONNECT (from name_open) is accepted
  * with EOK, _PULSE_CODE_DISCONNECT releases the server connection, anything else is
  * refused. The thread inherits each client's priority while it serves it (priority
@@ -30,8 +30,8 @@ static volatile int   g_stopping;
 typedef union {
     uint16_t      type;
     struct _pulse pulse;
-    keel_reg_msg  reg;
-    unsigned char raw[sizeof(keel_reg_msg) + 64];
+    trc_reg_msg  reg;
+    unsigned char raw[sizeof(trc_reg_msg) + 64];
 } registry_rx;
 
 static void *registry_main(void *arg)
@@ -57,9 +57,9 @@ static void *registry_main(void *arg)
         }
         if (rx.type == _IO_CONNECT) {
             MsgReply(rcvid, EOK, NULL, 0);
-        } else if (rx.type == KEEL_MSG_REGISTER &&
-                   (size_t)info.msglen >= sizeof(keel_reg_msg)) {
-            keel_reg_reply reply;
+        } else if (rx.type == TRC_MSG_REGISTER &&
+                   (size_t)info.msglen >= sizeof(trc_reg_msg)) {
+            trc_reg_reply reply;
             memset(&reply, 0, sizeof reply);
             if (rx.reg.pid != (int32_t)info.pid) {
                 reply.status = EPERM;            /* a process may only register itself */
@@ -82,10 +82,10 @@ static void *registry_main(void *arg)
 
 int registry_start(void)
 {
-    g_attach = name_attach(NULL, KEEL_AGENT_SERVICE, 0);
+    g_attach = name_attach(NULL, TRC_AGENT_SERVICE, 0);
     if (g_attach == NULL) {
-        agent_log("name_attach(%s) failed: %s (is another keel-agent running? does this "
-                  "process have PROCMGR_AID_PATHSPACE?)", KEEL_AGENT_SERVICE, strerror(errno));
+        agent_log("name_attach(%s) failed: %s (is another trace-agent running? does this "
+                  "process have PROCMGR_AID_PATHSPACE?)", TRC_AGENT_SERVICE, strerror(errno));
         return -1;
     }
     /* SDP 8.0 documents the first argument as "reserved, set to zero" (Qnet is gone), so

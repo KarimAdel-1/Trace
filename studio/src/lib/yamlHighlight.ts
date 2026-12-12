@@ -1,7 +1,7 @@
 /*
  * Minimal line-wise YAML tokenizer for the contract editor's highlight layer.
  *
- * It only has to colour the subset of YAML that Keel contracts and scenarios use (block maps,
+ * It only has to colour the subset of YAML that Trace contracts and scenarios use (block maps,
  * block sequences, flow maps/sequences, scalars, comments). It never changes the text: the
  * concatenated token texts of a line always equal the line, so the overlay stays aligned with
  * the textarea character for character.
@@ -16,7 +16,7 @@ export interface YamlToken {
 
 const NUMBER = /^[-+]?(0x[0-9a-fA-F]+|\d+(\.\d+)?([eE][-+]?\d+)?|\.\d+)$/;
 const LITERAL = /^(true|false|null|yes|no|on|off|~)$/i;
-/** Message, reply and pulse ids are upper case in Keel contracts. */
+/** Message, reply and pulse ids are upper case in Trace contracts. */
 const IDENT = /^[A-Z][A-Z0-9_]*$/;
 
 function scalarKind(raw: string): YamlTokenKind {

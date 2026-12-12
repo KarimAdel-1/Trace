@@ -8,19 +8,19 @@
  *    zero or more VIOLATION events, each of which cites in `evidence` the seq numbers of
  *    the events that prove it.
  *  - Outstanding sends live in a fixed open-addressing hash table keyed by `corr`
- *    (KEEL_PENDING_SLOTS slots, at most KEEL_PENDING_MAX live entries so the load factor
+ *    (TRC_PENDING_SLOTS slots, at most TRC_PENDING_MAX live entries so the load factor
  *    stays <= 1/2, backward-shift deletion). When it is full the oldest send is evicted.
- *    Nothing is allocated after keel_checker_new(), so observe/tick are safe to call from
+ *    Nothing is allocated after trc_checker_new(), so observe/tick are safe to call from
  *    a high-priority drain thread.
  *  - A reply later than within_us is timing.reply_within (with its measured latency).
- *    timing.no_reply is raised by keel_checker_tick() only once the request has gone
+ *    timing.no_reply is raised by trc_checker_tick() only once the request has gone
  *    unanswered for within_us + max(within_us, 100 ms): that grace keeps a merely *late*
  *    reply from being double-reported. A reply that still turns up after no_reply was
  *    raised is recorded (with its latency) but not reported again.
  *  - The protocol state machine is per service (the server's view). Only messages that
  *    appear in at least one transition are order-checked; an illegal message leaves the
  *    state unchanged.
- *  - These semantics are mirrored exactly by the host simulator (host/keel/sim/checker.py)
+ *  - These semantics are mirrored exactly by the host simulator (host/trace_qnx/sim/checker.py)
  *    so a simulated run and a target run of the same scenario get the same verdict.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -30,11 +30,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "keel_internal.h"
+#include "trc_internal.h"
 
-#define KEEL_PENDING_SLOTS 2048u            /* power of two */
-#define KEEL_PENDING_MAX   1024u            /* live entries; load factor <= 1/2 */
-#define PEND_MASK          (KEEL_PENDING_SLOTS - 1u)
+#define TRC_PENDING_SLOTS 2048u            /* power of two */
+#define TRC_PENDING_MAX   1024u            /* live entries; load factor <= 1/2 */
+#define PEND_MASK          (TRC_PENDING_SLOTS - 1u)
 #define NO_REPLY_MIN_GRACE_NS 100000000u    /* 100 ms, see design notes */
 
 typedef struct {
@@ -45,7 +45,7 @@ typedef struct {
     uint64_t      seq;                      /* seq of the MSG event */
     uint64_t      expire_ns;                /* absolute time timing.no_reply fires, 0 never */
     uint64_t      no_reply_seq;             /* seq of the timing.no_reply raised, 0 none */
-    keel_endpoint client, server;
+    trc_endpoint client, server;
 } kpend;
 
 typedef struct {
@@ -61,41 +61,41 @@ typedef struct {
     int      sender_gone;                   /* that sender has exited: no pulse.missing */
 } kpulse_state;
 
-#define KEEL_GONE_MAX 32                    /* exited senders remembered (oldest overwritten) */
+#define TRC_GONE_MAX 32                    /* exited senders remembered (oldest overwritten) */
 
 typedef struct {
     int      state;
     uint64_t last_seq;                      /* MSG event that caused the last transition */
 } kproto;
 
-struct keel_checker {
-    const keel_contracts *c;
-    keel_emit_fn  emit;
+struct trc_checker {
+    const trc_contracts *c;
+    trc_emit_fn  emit;
     void         *ctx;
     uint64_t      next_seq;
 
-    kpend         pend[KEEL_PENDING_SLOTS];
+    kpend         pend[TRC_PENDING_SLOTS];
     size_t        npend;
     uint64_t      evicted;                  /* oldest sends dropped because the table was full */
-    size_t        expired[KEEL_PENDING_MAX];
+    size_t        expired[TRC_PENDING_MAX];
 
     kmono        *mono;                     /* per global field index */
     int64_t      *max_lat;                  /* per global message index, -1 none */
     kpulse_state *pst;                      /* per global pulse index */
-    int32_t       gone[KEEL_GONE_MAX];      /* pids reported by keel_checker_sender_exited */
+    int32_t       gone[TRC_GONE_MAX];      /* pids reported by trc_checker_sender_exited */
     size_t        ngone;
     kproto        proto[KCT_MAX_SERVICES];
 
-    keel_checker_stats stats;
-    keel_event    ev;                       /* base event being emitted */
-    keel_event    vev;                      /* violation being emitted */
+    trc_checker_stats stats;
+    trc_event    ev;                       /* base event being emitted */
+    trc_event    vev;                      /* violation being emitted */
 };
 
 /* ---------------------------------------------------------------- exited senders */
 
-static int pid_gone(const keel_checker *k, int32_t pid)
+static int pid_gone(const trc_checker *k, int32_t pid)
 {
-    size_t i, n = k->ngone < KEEL_GONE_MAX ? k->ngone : KEEL_GONE_MAX;
+    size_t i, n = k->ngone < TRC_GONE_MAX ? k->ngone : TRC_GONE_MAX;
     for (i = 0; i < n; i++)
         if (k->gone[i] == pid)
             return 1;
@@ -113,10 +113,10 @@ static size_t pend_hash(uint64_t x)
     return (size_t)(x & PEND_MASK);
 }
 
-static int pend_find(const keel_checker *k, uint64_t corr)
+static int pend_find(const trc_checker *k, uint64_t corr)
 {
     size_t i = pend_hash(corr), n;
-    for (n = 0; n < KEEL_PENDING_SLOTS; n++, i = (i + 1) & PEND_MASK) {
+    for (n = 0; n < TRC_PENDING_SLOTS; n++, i = (i + 1) & PEND_MASK) {
         if (!k->pend[i].used)
             return -1;
         if (k->pend[i].corr == corr)
@@ -125,33 +125,33 @@ static int pend_find(const keel_checker *k, uint64_t corr)
     return -1;
 }
 
-static void pend_remove(keel_checker *k, size_t i);
+static void pend_remove(trc_checker *k, size_t i);
 
-/* Drop the oldest outstanding send (lowest MSG seq). Only runs when KEEL_PENDING_MAX sends
+/* Drop the oldest outstanding send (lowest MSG seq). Only runs when TRC_PENDING_MAX sends
  * are outstanding, which in practice means replies are being lost. */
-static void pend_evict_oldest(keel_checker *k)
+static void pend_evict_oldest(trc_checker *k)
 {
-    size_t i, best = KEEL_PENDING_SLOTS;
-    for (i = 0; i < KEEL_PENDING_SLOTS; i++)
-        if (k->pend[i].used && (best == KEEL_PENDING_SLOTS || k->pend[i].seq < k->pend[best].seq))
+    size_t i, best = TRC_PENDING_SLOTS;
+    for (i = 0; i < TRC_PENDING_SLOTS; i++)
+        if (k->pend[i].used && (best == TRC_PENDING_SLOTS || k->pend[i].seq < k->pend[best].seq))
             best = i;
-    if (best != KEEL_PENDING_SLOTS) {
+    if (best != TRC_PENDING_SLOTS) {
         pend_remove(k, best);
         k->evicted++;
     }
 }
 
-static kpend *pend_insert(keel_checker *k, uint64_t corr)
+static kpend *pend_insert(trc_checker *k, uint64_t corr)
 {
     size_t i, n;
     int existing = pend_find(k, corr);
 
     if (existing >= 0)
         return &k->pend[existing];   /* corr reused: the newer send wins */
-    if (k->npend >= KEEL_PENDING_MAX)
+    if (k->npend >= TRC_PENDING_MAX)
         pend_evict_oldest(k);
     i = pend_hash(corr);
-    for (n = 0; n < KEEL_PENDING_SLOTS; n++, i = (i + 1) & PEND_MASK) {
+    for (n = 0; n < TRC_PENDING_SLOTS; n++, i = (i + 1) & PEND_MASK) {
         if (!k->pend[i].used) {
             k->pend[i].used = 1;
             k->pend[i].corr = corr;
@@ -162,7 +162,7 @@ static kpend *pend_insert(keel_checker *k, uint64_t corr)
     return NULL;                     /* unreachable: load factor is bounded */
 }
 
-static void pend_remove(keel_checker *k, size_t i)
+static void pend_remove(trc_checker *k, size_t i)
 {
     size_t j = i;
     k->pend[i].used = 0;
@@ -210,7 +210,7 @@ static void fmt_size_req(const kmsg *m, char *buf, size_t cap)
                  (unsigned long)m->size_max);
 }
 
-static void fmt_who(const keel_endpoint *e, char *buf, size_t cap)
+static void fmt_who(const trc_endpoint *e, char *buf, size_t cap)
 {
     if (e->comp[0] != '\0')
         snprintf(buf, cap, "%s", e->comp);
@@ -226,7 +226,7 @@ static void fmt_oneof(const kfield *f, char *buf, size_t cap)
     size_t i, len;
     char v[40];
 
-    keel_strlcpy(buf, "{", cap);
+    trc_strlcpy(buf, "{", cap);
     for (i = 0; i < f->noneof; i++) {
         kval_format(f->oneof[i], f->type, v, sizeof v);
         len = strlen(buf);
@@ -288,28 +288,28 @@ static uint16_t read_type(const void *data, size_t len)
 
 /* ---------------------------------------------------------------- event plumbing */
 
-static void copy_endpoint(keel_endpoint *dst, const keel_endpoint *src)
+static void copy_endpoint(trc_endpoint *dst, const trc_endpoint *src)
 {
-    keel_strlcpy(dst->comp, src->comp, sizeof dst->comp);
+    trc_strlcpy(dst->comp, src->comp, sizeof dst->comp);
     dst->pid = src->pid;
     dst->tid = src->tid;
     dst->prio = src->prio;
 }
 
-static void emit(keel_checker *k, keel_event *e)
+static void emit(trc_checker *k, trc_event *e)
 {
     e->seq = k->next_seq++;
     if (k->emit != NULL)
         k->emit(k->ctx, e);
 }
 
-static keel_event *base_begin(keel_checker *k, keel_event_kind kind, const keel_observation *o)
+static trc_event *base_begin(trc_checker *k, trc_event_kind kind, const trc_observation *o)
 {
-    keel_event *e = &k->ev;
+    trc_event *e = &k->ev;
     memset(e, 0, sizeof *e);
     e->kind = kind;
     e->t_ns = o->t_ns;
-    keel_strlcpy(e->service, o->service, sizeof e->service);
+    trc_strlcpy(e->service, o->service, sizeof e->service);
     strcpy(e->msg_id, "?");
     copy_endpoint(&e->src, &o->src);
     copy_endpoint(&e->dst, &o->dst);
@@ -318,7 +318,7 @@ static keel_event *base_begin(keel_checker *k, keel_event_kind kind, const keel_
     e->interval_ns = -1;
     e->status = o->status;
     if (o->data != NULL && o->len > 0) {
-        e->payload_len = o->len < KEEL_PAYLOAD_MAX ? o->len : KEEL_PAYLOAD_MAX;
+        e->payload_len = o->len < TRC_PAYLOAD_MAX ? o->len : TRC_PAYLOAD_MAX;
         memcpy(e->payload, o->data, e->payload_len);
     }
     e->size = o->data != NULL ? o->len : 0;
@@ -327,14 +327,14 @@ static keel_event *base_begin(keel_checker *k, keel_event_kind kind, const keel_
 
 /* Start a violation. If ctx is given, time, endpoints, corr, type and size are taken
  * from it; the caller fills in the rest and calls viol_emit(). */
-static keel_event *viol_begin(keel_checker *k, const char *rule, const keel_event *ctx,
+static trc_event *viol_begin(trc_checker *k, const char *rule, const trc_event *ctx,
                               const char *service, const char *msg_id)
 {
-    keel_event *v = &k->vev;
+    trc_event *v = &k->vev;
     memset(v, 0, sizeof *v);
-    v->kind = KEEL_EV_VIOLATION;
-    keel_strlcpy(v->rule, rule, sizeof v->rule);
-    v->severity = KEEL_SEV_ERROR;
+    v->kind = TRC_EV_VIOLATION;
+    trc_strlcpy(v->rule, rule, sizeof v->rule);
+    v->severity = TRC_SEV_ERROR;
     v->latency_ns = -1;
     v->interval_ns = -1;
     if (ctx != NULL) {
@@ -348,27 +348,27 @@ static keel_event *viol_begin(keel_checker *k, const char *rule, const keel_even
         v->pulse_code = ctx->pulse_code;
         v->pulse_value = ctx->pulse_value;
     }
-    keel_strlcpy(v->service, service, sizeof v->service);
-    keel_strlcpy(v->msg_id, msg_id, sizeof v->msg_id);
+    trc_strlcpy(v->service, service, sizeof v->service);
+    trc_strlcpy(v->msg_id, msg_id, sizeof v->msg_id);
     return v;
 }
 
-static void viol_evidence(keel_event *v, uint64_t seq)
+static void viol_evidence(trc_event *v, uint64_t seq)
 {
-    if (seq != 0 && v->evidence_count < KEEL_MAX_EVIDENCE)
+    if (seq != 0 && v->evidence_count < TRC_MAX_EVIDENCE)
         v->evidence[v->evidence_count++] = seq;
 }
 
-static void viol_emit(keel_checker *k, keel_event *v)
+static void viol_emit(trc_checker *k, trc_event *v)
 {
-    if (v->severity == KEEL_SEV_ERROR)
+    if (v->severity == TRC_SEV_ERROR)
         k->stats.violations_error++;
     else
         k->stats.violations_warning++;
     emit(k, v);
 }
 
-static const kservice *service_at(const keel_checker *k, int si)
+static const kservice *service_at(const trc_checker *k, int si)
 {
     return (k->c != NULL && si >= 0 && (size_t)si < k->c->nsvc) ? k->c->svc[si] : NULL;
 }
@@ -377,7 +377,7 @@ static const kservice *service_at(const keel_checker *k, int si)
 
 /* Decode the fields of m present in data into vals/present and the event's decoded[]. */
 static void decode_fields(const kmsg *m, const unsigned char *data, size_t len,
-                          kval *vals, int *present, keel_event *e)
+                          kval *vals, int *present, trc_event *e)
 {
     size_t i;
     e->decoded_count = 0;
@@ -387,7 +387,7 @@ static void decode_fields(const kmsg *m, const unsigned char *data, size_t len,
         if (!present[i])
             continue;
         vals[i] = kval_decode(f->type, data + f->offset);
-        if (e->decoded_count < KEEL_MAX_DECODED)
+        if (e->decoded_count < TRC_MAX_DECODED)
             kval_to_decoded(vals[i], f->name, &e->decoded[e->decoded_count++]);
     }
 }
@@ -395,8 +395,8 @@ static void decode_fields(const kmsg *m, const unsigned char *data, size_t len,
 /* Check eq / range / oneof / monotonic. For requests the rules are field.*, for replies
  * every field constraint maps to reply.field. req_seq (0 = none) is the request a reply
  * answers; it is cited before the event itself. */
-static void check_fields(keel_checker *k, const kservice *s, const kmsg *m,
-                         const kval *vals, const int *present, const keel_event *base,
+static void check_fields(trc_checker *k, const kservice *s, const kmsg *m,
+                         const kval *vals, const int *present, const trc_event *base,
                          uint64_t req_seq)
 {
     size_t i, j;
@@ -407,7 +407,7 @@ static void check_fields(keel_checker *k, const kservice *s, const kmsg *m,
         const kfield *f = &m->fields[i];
         const kval v = vals[i];
         const int nan = kval_is_nan(v);
-        keel_event *x;
+        trc_event *x;
 
         if (!present[i])
             continue;
@@ -416,7 +416,7 @@ static void check_fields(keel_checker *k, const kservice *s, const kmsg *m,
         if (f->has_eq && kval_cmp(v, f->eq, f->type) != 0) {
             x = viol_begin(k, is_reply ? "reply.field" : "field.eq", base, s->name, m->id);
             kval_format(f->eq, f->type, a, sizeof a);
-            keel_strlcpy(x->field, f->name, sizeof x->field);
+            trc_strlcpy(x->field, f->name, sizeof x->field);
             snprintf(x->expected, sizeof x->expected, "== %s", a);
             snprintf(x->observed, sizeof x->observed, "%s", obs);
             snprintf(x->message, sizeof x->message, "%s.%s is %s; contract requires %s",
@@ -432,7 +432,7 @@ static void check_fields(keel_checker *k, const kservice *s, const kmsg *m,
                 x = viol_begin(k, is_reply ? "reply.field" : "field.range", base, s->name, m->id);
                 kval_format(f->lo, f->type, a, sizeof a);
                 kval_format(f->hi, f->type, b, sizeof b);
-                keel_strlcpy(x->field, f->name, sizeof x->field);
+                trc_strlcpy(x->field, f->name, sizeof x->field);
                 snprintf(x->expected, sizeof x->expected, "[%s, %s]", a, b);
                 snprintf(x->observed, sizeof x->observed, "%s", obs);
                 if (nan)
@@ -454,7 +454,7 @@ static void check_fields(keel_checker *k, const kservice *s, const kmsg *m,
             if (!found) {
                 x = viol_begin(k, is_reply ? "reply.field" : "field.oneof", base, s->name, m->id);
                 fmt_oneof(f, set, sizeof set);
-                keel_strlcpy(x->field, f->name, sizeof x->field);
+                trc_strlcpy(x->field, f->name, sizeof x->field);
                 snprintf(x->expected, sizeof x->expected, "one of %s", set);
                 snprintf(x->observed, sizeof x->observed, "%s", obs);
                 snprintf(x->message, sizeof x->message, "%s.%s is %s; contract allows only %s",
@@ -473,7 +473,7 @@ static void check_fields(keel_checker *k, const kservice *s, const kmsg *m,
                     x = viol_begin(k, is_reply ? "reply.field" : "field.monotonic", base,
                                    s->name, m->id);
                     kval_format(ms->last, f->type, a, sizeof a);
-                    keel_strlcpy(x->field, f->name, sizeof x->field);
+                    trc_strlcpy(x->field, f->name, sizeof x->field);
                     snprintf(x->expected, sizeof x->expected, "> %s", a);
                     snprintf(x->observed, sizeof x->observed, "%s", obs);
                     if (nan)
@@ -497,11 +497,11 @@ static void check_fields(keel_checker *k, const kservice *s, const kmsg *m,
 }
 
 /* size or reply.size; returns 1 if the size is acceptable. */
-static int check_size(keel_checker *k, const kservice *s, const kmsg *m, size_t len,
-                      const keel_event *base, uint64_t req_seq, const char *rule,
+static int check_size(trc_checker *k, const kservice *s, const kmsg *m, size_t len,
+                      const trc_event *base, uint64_t req_seq, const char *rule,
                       const char *what)
 {
-    keel_event *x;
+    trc_event *x;
     char want[48], req[48];
     if (len >= m->size_min && len <= m->size_max)
         return 1;
@@ -546,8 +546,8 @@ static void list_add_unique(char *list, size_t cap, const char *id)
 
 /* Advance the service's state machine on request m, or report protocol.order. Messages
  * that appear in no transition are not governed by the state machine. */
-static void check_protocol(keel_checker *k, int si, const kservice *s, const kmsg *m,
-                           const keel_event *e)
+static void check_protocol(trc_checker *k, int si, const kservice *s, const kmsg *m,
+                           const trc_event *e)
 {
     kproto *ps = &k->proto[si];
     const int mi = (int)(m - s->msgs);
@@ -555,7 +555,7 @@ static void check_protocol(keel_checker *k, int si, const kservice *s, const kms
     char allowed[80], from[80];
     size_t i;
     int governed = 0;
-    keel_event *x;
+    trc_event *x;
 
     for (i = 0; i < s->ntrans; i++) {
         if (s->trans[i].msg != mi)
@@ -594,26 +594,26 @@ static void check_protocol(keel_checker *k, int si, const kservice *s, const kms
 
 /* ---------------------------------------------------------------- SEND */
 
-static void observe_send(keel_checker *k, const keel_observation *o)
+static void observe_send(trc_checker *k, const trc_observation *o)
 {
     const unsigned char *data = (const unsigned char *)o->data;
     size_t len = data != NULL ? o->len : 0;
-    keel_event *e = base_begin(k, KEEL_EV_MSG, o);
-    const int si = keel_contracts_find_service(k->c, e->service);
+    trc_event *e = base_begin(k, TRC_EV_MSG, o);
+    const int si = trc_contracts_find_service(k->c, e->service);
     const kservice *s = service_at(k, si);
     const kmsg *m = NULL;
     kval vals[KCT_MAX_FIELDS];
     int present[KCT_MAX_FIELDS];
     kpend *pe;
-    keel_event *x;
-    char who[KEEL_NAME_MAX + 16];
+    trc_event *x;
+    char who[TRC_NAME_MAX + 16];
 
     e->type = read_type(data, len);
     if (s != NULL && len >= 2) {
         int mi = kservice_find_type(s, e->type, 0);
         if (mi >= 0) {
             m = &s->msgs[mi];
-            keel_strlcpy(e->msg_id, m->id, sizeof e->msg_id);
+            trc_strlcpy(e->msg_id, m->id, sizeof e->msg_id);
             decode_fields(m, data, len, vals, present, e);
         }
     }
@@ -688,10 +688,10 @@ static void observe_send(keel_checker *k, const keel_observation *o)
 
 /* ---------------------------------------------------------------- REPLY / ERROR */
 
-static void transport_error(keel_checker *k, const keel_event *e, const kservice *s,
+static void transport_error(trc_checker *k, const trc_event *e, const kservice *s,
                             const kpend *pe, const kmsg *req, int32_t status, uint64_t t_ns)
 {
-    keel_event *x = viol_begin(k, "transport.error", e, s->name, req ? req->id : "?");
+    trc_event *x = viol_begin(k, "transport.error", e, s->name, req ? req->id : "?");
     char d[32], err[48];
 
     fmt_errno(status, err, sizeof err);
@@ -711,21 +711,21 @@ static void transport_error(keel_checker *k, const keel_event *e, const kservice
 }
 
 /* The client's MsgSend returned (REPLY) or failed (ERROR, or REPLY with status < 0). */
-static void observe_reply(keel_checker *k, const keel_observation *o, int is_error)
+static void observe_reply(trc_checker *k, const trc_observation *o, int is_error)
 {
     const int failed = is_error || o->status < 0;
     const unsigned char *data = (const unsigned char *)o->data;
     size_t len = data != NULL ? o->len : 0;
     int pi = pend_find(k, o->corr);
     kpend pe;
-    keel_event *e;
+    trc_event *e;
     int si, late_after_no_reply = 0;
     const kservice *s;
     const kmsg *req = NULL, *got = NULL;
     kval vals[KCT_MAX_FIELDS];
     int present[KCT_MAX_FIELDS];
-    keel_event *x;
-    char a[48], b[48], what[2 * KEEL_NAME_MAX + 16];
+    trc_event *x;
+    char a[48], b[48], what[2 * TRC_NAME_MAX + 16];
 
     memset(&pe, 0, sizeof pe);
     if (pi >= 0) {
@@ -734,8 +734,8 @@ static void observe_reply(keel_checker *k, const keel_observation *o, int is_err
         late_after_no_reply = pe.no_reply_seq != 0;
     }
 
-    e = base_begin(k, KEEL_EV_REPLY, o);
-    si = (pi >= 0 && pe.svc >= 0) ? pe.svc : keel_contracts_find_service(k->c, e->service);
+    e = base_begin(k, TRC_EV_REPLY, o);
+    si = (pi >= 0 && pe.svc >= 0) ? pe.svc : trc_contracts_find_service(k->c, e->service);
     s = service_at(k, si);
 
     /* The reply travels server -> client; the client cannot know the server's thread. */
@@ -757,7 +757,7 @@ static void observe_reply(keel_checker *k, const keel_observation *o, int is_err
         }
     }
     if (got != NULL) {
-        keel_strlcpy(e->msg_id, got->id, sizeof e->msg_id);
+        trc_strlcpy(e->msg_id, got->id, sizeof e->msg_id);
         decode_fields(got, data, len, vals, present, e);
     }
     k->stats.replies++;
@@ -825,14 +825,14 @@ static void observe_reply(keel_checker *k, const keel_observation *o, int is_err
 
 /* ---------------------------------------------------------------- PULSE */
 
-static void observe_pulse(keel_checker *k, const keel_observation *o)
+static void observe_pulse(trc_checker *k, const trc_observation *o)
 {
-    keel_event *e = base_begin(k, KEEL_EV_PULSE, o);
-    const int si = keel_contracts_find_service(k->c, e->service);
+    trc_event *e = base_begin(k, TRC_EV_PULSE, o);
+    const int si = trc_contracts_find_service(k->c, e->service);
     const kservice *s = service_at(k, si);
     const kpulse *pu = NULL;
     kpulse_state *st = NULL;
-    keel_event *x;
+    trc_event *x;
     char a[32], b[32], c[32];
 
     e->pulse_code = o->pulse_code;
@@ -846,7 +846,7 @@ static void observe_pulse(keel_checker *k, const keel_observation *o)
         if (pi >= 0) {
             pu = &s->pulses[pi];
             st = &k->pst[pu->gidx];
-            keel_strlcpy(e->msg_id, pu->id, sizeof e->msg_id);
+            trc_strlcpy(e->msg_id, pu->id, sizeof e->msg_id);
             if (st->seen)
                 e->interval_ns = elapsed_ns(st->last_t, o->t_ns);
         }
@@ -881,7 +881,7 @@ static void observe_pulse(keel_checker *k, const keel_observation *o)
             fmt_dur(jit, c, sizeof c);
             /* Jitter is a quality-of-service finding, not a functional failure. */
             x = viol_begin(k, "pulse.period", e, s->name, pu->id);
-            x->severity = KEEL_SEV_WARNING;
+            x->severity = TRC_SEV_WARNING;
             snprintf(x->expected, sizeof x->expected, "%s +/- %s", b, c);
             snprintf(x->observed, sizeof x->observed, "%s", a);
             snprintf(x->message, sizeof x->message, "%s arrived %s after the previous one; "
@@ -902,10 +902,10 @@ static void observe_pulse(keel_checker *k, const keel_observation *o)
 
 /* ---------------------------------------------------------------- public API */
 
-keel_checker *keel_checker_new(const keel_contracts *c, uint64_t first_seq,
-                               keel_emit_fn emit_fn, void *ctx)
+trc_checker *trc_checker_new(const trc_contracts *c, uint64_t first_seq,
+                               trc_emit_fn emit_fn, void *ctx)
 {
-    keel_checker *k = (keel_checker *)calloc(1, sizeof *k);
+    trc_checker *k = (trc_checker *)calloc(1, sizeof *k);
     size_t i, nf, nm, np;
 
     if (k == NULL)
@@ -922,7 +922,7 @@ keel_checker *keel_checker_new(const keel_contracts *c, uint64_t first_seq,
     k->max_lat = (int64_t *)malloc((nm ? nm : 1) * sizeof *k->max_lat);
     k->pst = (kpulse_state *)calloc(np ? np : 1, sizeof *k->pst);
     if (k->mono == NULL || k->max_lat == NULL || k->pst == NULL) {
-        keel_checker_free(k);
+        trc_checker_free(k);
         return NULL;
     }
     for (i = 0; i < (nm ? nm : 1); i++)
@@ -933,7 +933,7 @@ keel_checker *keel_checker_new(const keel_contracts *c, uint64_t first_seq,
     return k;
 }
 
-void keel_checker_free(keel_checker *k)
+void trc_checker_free(trc_checker *k)
 {
     if (k == NULL)
         return;
@@ -943,31 +943,31 @@ void keel_checker_free(keel_checker *k)
     free(k);
 }
 
-uint64_t keel_checker_reserve_seq(keel_checker *k)
+uint64_t trc_checker_reserve_seq(trc_checker *k)
 {
     return k->next_seq++;
 }
 
-void keel_checker_observe(keel_checker *k, const keel_observation *obs)
+void trc_checker_observe(trc_checker *k, const trc_observation *obs)
 {
     if (k == NULL || obs == NULL)
         return;
     switch (obs->kind) {
-    case KEEL_OBS_SEND:  observe_send(k, obs);  break;
-    case KEEL_OBS_REPLY: observe_reply(k, obs, 0); break;
-    case KEEL_OBS_PULSE: observe_pulse(k, obs); break;
-    case KEEL_OBS_ERROR: observe_reply(k, obs, 1); break;
+    case TRC_OBS_SEND:  observe_send(k, obs);  break;
+    case TRC_OBS_REPLY: observe_reply(k, obs, 0); break;
+    case TRC_OBS_PULSE: observe_pulse(k, obs); break;
+    case TRC_OBS_ERROR: observe_reply(k, obs, 1); break;
     default: break;
     }
 }
 
-static void tick_no_reply(keel_checker *k, uint64_t now_ns)
+static void tick_no_reply(trc_checker *k, uint64_t now_ns)
 {
     size_t i, n = 0, a, b;
 
     if (k->npend == 0)
         return;
-    for (i = 0; i < KEEL_PENDING_SLOTS && n < KEEL_PENDING_MAX; i++) {
+    for (i = 0; i < TRC_PENDING_SLOTS && n < TRC_PENDING_MAX; i++) {
         const kpend *pe = &k->pend[i];
         if (pe->used && pe->expire_ns != 0 && pe->no_reply_seq == 0 && now_ns >= pe->expire_ns)
             k->expired[n++] = i;
@@ -984,7 +984,7 @@ static void tick_no_reply(keel_checker *k, uint64_t now_ns)
         const kservice *s = service_at(k, pe->svc);
         const kmsg *m = &s->msgs[pe->msg];
         const kmsg *r = &s->msgs[m->reply];
-        keel_event *x = viol_begin(k, "timing.no_reply", NULL, s->name, m->id);
+        trc_event *x = viol_begin(k, "timing.no_reply", NULL, s->name, m->id);
         char d[32], dl[32];
 
         /* Timestamped when the grace period ran out, not when the tick noticed it. */
@@ -1005,7 +1005,7 @@ static void tick_no_reply(keel_checker *k, uint64_t now_ns)
     }
 }
 
-static void tick_pulses(keel_checker *k, uint64_t now_ns)
+static void tick_pulses(trc_checker *k, uint64_t now_ns)
 {
     size_t si, pi;
     if (k->c == NULL)
@@ -1016,7 +1016,7 @@ static void tick_pulses(keel_checker *k, uint64_t now_ns)
             const kpulse *pu = &s->pulses[pi];
             kpulse_state *st = &k->pst[pu->gidx];
             uint64_t limit;
-            keel_event *x;
+            trc_event *x;
             char a[32], b[32], c[32];
 
             if (!pu->has_period || !st->seen || st->missing_seq != 0 || st->sender_gone ||
@@ -1042,7 +1042,7 @@ static void tick_pulses(keel_checker *k, uint64_t now_ns)
     }
 }
 
-void keel_checker_tick(keel_checker *k, uint64_t now_ns)
+void trc_checker_tick(trc_checker *k, uint64_t now_ns)
 {
     if (k == NULL)
         return;
@@ -1050,20 +1050,20 @@ void keel_checker_tick(keel_checker *k, uint64_t now_ns)
     tick_pulses(k, now_ns);
 }
 
-void keel_checker_sender_exited(keel_checker *k, int32_t pid)
+void trc_checker_sender_exited(trc_checker *k, int32_t pid)
 {
     size_t i, np;
     if (k == NULL || k->c == NULL || pid <= 0)
         return;
     if (!pid_gone(k, pid))
-        k->gone[k->ngone++ % KEEL_GONE_MAX] = pid;
+        k->gone[k->ngone++ % TRC_GONE_MAX] = pid;
     np = k->c->total_pulses;
     for (i = 0; i < np; i++)
         if (k->pst[i].seen && k->pst[i].last_pid == pid)
             k->pst[i].sender_gone = 1;
 }
 
-void keel_checker_get_stats(const keel_checker *k, keel_checker_stats *out)
+void trc_checker_get_stats(const trc_checker *k, trc_checker_stats *out)
 {
     if (out == NULL)
         return;
@@ -1074,13 +1074,13 @@ void keel_checker_get_stats(const keel_checker *k, keel_checker_stats *out)
     *out = k->stats;
 }
 
-int64_t keel_checker_max_latency(const keel_checker *k, const char *service, const char *msg_id)
+int64_t trc_checker_max_latency(const trc_checker *k, const char *service, const char *msg_id)
 {
     int si, mi;
     const kservice *s;
     if (k == NULL || service == NULL || msg_id == NULL)
         return -1;
-    si = keel_contracts_find_service(k->c, service);
+    si = trc_contracts_find_service(k->c, service);
     s = service_at(k, si);
     if (s == NULL)
         return -1;

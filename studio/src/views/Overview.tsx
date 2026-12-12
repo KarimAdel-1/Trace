@@ -160,9 +160,9 @@ export function OverviewPage() {
 
 /** The scenario the guided demo starts with: a real-time defect only QNX scheduling explains. */
 const DEMO_SCENARIO = 'priority_inversion';
-const INTRO_KEY = 'keel.intro.dismissed';
+const INTRO_KEY = 'trace.intro.dismissed';
 
-/** First-run orientation: what Keel does in one sentence, the three steps of the demo story and
+/** First-run orientation: what Trace does in one sentence, the three steps of the demo story and
  * one button that starts it. Dismissable once the visitor has seen it. */
 function IntroPanel({ hasRuns, storyScenario, starting, disabled, onRun }: {
   hasRuns: boolean; storyScenario: string | null; starting: boolean; disabled: boolean; onRun: (name: string) => void;
@@ -180,7 +180,7 @@ function IntroPanel({ hasRuns, storyScenario, starting, disabled, onRun }: {
       <div className="intro-text">
         <h2 id="ov-intro" className="intro-title">Prove how your QNX components really talk to each other.</h2>
         <p className="intro-lede">
-          Keel checks every <code>MsgSend</code>, reply and pulse between QNX processes against a contract (layout, value
+          Trace checks every <code>MsgSend</code>, reply and pulse between QNX processes against a contract (layout, value
           ranges, order, reply deadline, sender priority), shows exactly where they disagree with timestamped evidence,
           and turns each failure into a regression test.
         </p>
@@ -214,7 +214,7 @@ function IntroPanel({ hasRuns, storyScenario, starting, disabled, onRun }: {
 
 function TargetCard({ targets }: { targets: Target[] }) {
   if (!targets.length) {
-    return <EmptyState icon={<Server size={18} />} title="No targets configured">Start <code>keel serve --target host:7878</code> or use the simulator.</EmptyState>;
+    return <EmptyState icon={<Server size={18} />} title="No targets configured">Start <code>trace serve --target host:7878</code> or use the simulator.</EmptyState>;
   }
   const primary = targets.find((t) => !t.simulated && t.connected !== false) ?? targets.find((t) => t.simulated) ?? targets[0];
   const info = primary.info ?? {};
@@ -237,7 +237,7 @@ function TargetCard({ targets }: { targets: Target[] }) {
       <dl className="kv">
         <dt>OS</dt><dd>{String(info.os ?? (primary.simulated ? 'QNX (simulated)' : '—'))} {String(info.release ?? '')}</dd>
         <dt>Arch</dt><dd>{String(info.arch ?? '—')}</dd>
-        <dt>Agent</dt><dd>{String(info.agent ?? 'keel-agent')} {String(info.version ?? '')}</dd>
+        <dt>Agent</dt><dd>{String(info.agent ?? 'trace-agent')} {String(info.version ?? '')}</dd>
         <dt>Status</dt><dd style={{ color: primary.connected === false ? 'var(--fail)' : 'var(--pass)' }}>{primary.connected === false ? 'unreachable' : 'ready'}</dd>
       </dl>
       {others.length > 0 && (

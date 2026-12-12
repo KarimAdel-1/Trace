@@ -17,13 +17,13 @@ from pathlib import Path
 import pytest
 
 from conftest import HOST_DIR
-from keel.server import static
-from keel.server.app import make_server
+from trace_qnx.server import static
+from trace_qnx.server.app import make_server
 
 
 @pytest.fixture(autouse=True)
 def fast_sim(monkeypatch):
-    monkeypatch.setenv("KEEL_SIM_SPEED", "50")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "50")
 
 
 @pytest.fixture
@@ -123,9 +123,9 @@ def start_run(httpd, scenario: str, target: str = "sim") -> str:
 
 
 def test_status_and_targets(server, monkeypatch, example_ws):
-    monkeypatch.setenv("KEEL_TARGETS", "10.0.2.15:7878, bad target!,qnx-pi.local")
-    (example_ws.root / ".keel").mkdir(exist_ok=True)
-    (example_ws.root / ".keel" / "targets.json").write_text(
+    monkeypatch.setenv("TRACE_TARGETS", "10.0.2.15:7878, bad target!,qnx-pi.local")
+    (example_ws.root / ".trace").mkdir(exist_ok=True)
+    (example_ws.root / ".trace" / "targets.json").write_text(
         json.dumps([{"id": "192.168.1.50:7878", "label": "RPi 5"}]), encoding="utf-8")
     st = call(server, "GET", "/api/status")
     assert st.status == 200 and st.headers["content-type"].startswith("application/json")
@@ -135,7 +135,7 @@ def test_status_and_targets(server, monkeypatch, example_ws):
     targets = call(server, "GET", "/api/targets").json
     sim_target = {k: v for k, v in targets[0].items() if k != "info"}
     assert sim_target == {"id": "sim", "label": "Simulator", "simulated": True}
-    assert targets[0]["info"]["agent"] == "keel-sim" and targets[0]["info"]["simulated"] is True
+    assert targets[0]["info"]["agent"] == "trace-sim" and targets[0]["info"]["simulated"] is True
     ids = [t["id"] for t in targets]
     assert ids == ["sim", "10.0.2.15:7878", "qnx-pi.local", "192.168.1.50:7878"]
     assert targets[-1]["label"] == "RPi 5" and targets[1]["simulated"] is False
@@ -148,11 +148,11 @@ def test_contract_endpoints(server, example_ws):
     listing = call(server, "GET", "/api/contracts").json
     assert {c["id"] for c in listing} == {"brake_ctrl", "radar_fusion"}
     brake = next(c for c in listing if c["id"] == "brake_ctrl")
-    assert brake["service"] == "keel_demo/brake_ctrl" and brake["messages"] == 2 and brake["diagnostics"] == []
+    assert brake["service"] == "trace_demo/brake_ctrl" and brake["messages"] == 2 and brake["diagnostics"] == []
 
     detail = call(server, "GET", "/api/contracts/brake_ctrl").json
     assert detail["kct"].startswith("kct 1\n")
-    assert "\nservice keel_demo/brake_ctrl brake_ctrl\n" in detail["kct"]
+    assert "\nservice trace_demo/brake_ctrl brake_ctrl\n" in detail["kct"]
     assert "BRAKE_REQ" in detail["yaml"] and detail["model"]["id"] == "brake_ctrl"
     assert call(server, "GET", "/api/contracts/nope").status == 404
 
@@ -233,11 +233,11 @@ def test_run_lifecycle_stream_regression_report(server):
     assert report.status == 200 and report.headers["content-type"].startswith("text/html")
     assert "timing.reply_within" in report.text and "SIMULATED" in report.text.upper()
     dl = call(server, "GET", f"/api/runs/{run_id}/report?download=1")
-    assert dl.headers["content-disposition"] == f'attachment; filename="keel-report-{run_id}.html"'
+    assert dl.headers["content-disposition"] == f'attachment; filename="trace-report-{run_id}.html"'
 
     trace = call(server, "GET", f"/api/runs/{run_id}/trace")
     assert trace.status == 200 and trace.headers["content-type"] == "application/octet-stream"
-    assert trace.body.startswith(b"KEEL-SIM-NOT-A-KEV") and trace.headers["x-keel-simulated"] == "true"
+    assert trace.body.startswith(b"TRACE-SIM-NOT-A-KEV") and trace.headers["x-trace-simulated"] == "true"
 
 
 def test_run_without_trace_and_regression_rerun(server):
@@ -249,7 +249,7 @@ def test_run_without_trace_and_regression_rerun(server):
 
 
 def test_stop_ends_a_live_run(server, monkeypatch):
-    monkeypatch.setenv("KEEL_SIM_SPEED", "1")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "1")
     run_id = start_run(server, "nominal")
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -270,9 +270,9 @@ def test_stop_ends_a_live_run(server, monkeypatch):
 
 
 def test_stream_follows_a_live_run_with_heartbeats(server, monkeypatch):
-    import keel.server.app as app_mod
+    import trace_qnx.server.app as app_mod
     monkeypatch.setattr(app_mod, "SSE_HEARTBEAT_S", 0.1)
-    monkeypatch.setenv("KEEL_SIM_SPEED", "4")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "4")
     run_id = start_run(server, "protocol_skip_init")       # 3 s scenario, ~0.75 s at 4x
     _, frames = sse(server, f"/api/runs/{run_id}/stream")
     kinds = [k for k, _, _ in frames]
@@ -306,16 +306,16 @@ def test_run_errors(server):
 
 
 def test_ai_endpoints_answer_503_when_disabled(server, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     r = call(server, "POST", "/api/ai/explain", {"run_id": "x", "violation_seq": 1})
-    assert r.status == 503 and "ANTHROPIC_API_KEY" in r.json["error"] and r.json["code"] == "disabled"
+    assert r.status == 503 and "OPENAI_API_KEY" in r.json["error"] and r.json["code"] == "disabled"
     r = call(server, "POST", "/api/ai/draft-contract", {"requirements": "a lamp"})
     assert r.status == 503
     assert call(server, "GET", "/api/status").json["ai_enabled"] is False
 
 
 def test_ai_explain_is_validated_and_stored(server, monkeypatch):
-    import keel.ai as ai
+    import trace_qnx.ai as ai
     run_id = start_run(server, "clamp_bug")
     run = wait_finished(server, run_id)
     viol = next(e for e in run["events"] if e["kind"] == "violation")
@@ -391,7 +391,7 @@ def test_dns_rebinding_hosts_are_refused(server):
 def static_root(tmp_path, monkeypatch):
     root = tmp_path / "static"
     (root / "assets").mkdir(parents=True)
-    (root / "index.html").write_text("<!doctype html><title>Keel Studio</title>", encoding="utf-8")
+    (root / "index.html").write_text("<!doctype html><title>Trace Studio</title>", encoding="utf-8")
     (root / "assets" / "app-1234.js").write_text("console.log(1)", encoding="utf-8")
     (root / "assets" / "app-1234.css").write_text("body{}", encoding="utf-8")
     (root / ".secret").write_text("DOTFILE-CONTENT", encoding="utf-8")
@@ -404,14 +404,14 @@ def static_root(tmp_path, monkeypatch):
 
 def test_static_files_spa_fallback_and_mime_types(server, static_root):
     index = call(server, "GET", "/")
-    assert index.status == 200 and "Keel Studio" in index.text
+    assert index.status == 200 and "Trace Studio" in index.text
     assert index.headers["content-type"] == "text/html; charset=utf-8"
     js = call(server, "GET", "/assets/app-1234.js")
     assert js.headers["content-type"] == "text/javascript; charset=utf-8"
     assert js.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert call(server, "GET", "/assets/app-1234.css").headers["content-type"] == "text/css; charset=utf-8"
     spa = call(server, "GET", "/runs/priority_inversion-1/timeline")
-    assert spa.status == 200 and "Keel Studio" in spa.text
+    assert spa.status == 200 and "Trace Studio" in spa.text
     assert call(server, "GET", "/assets/missing.js").status == 404
     head = call(server, "HEAD", "/")
     assert head.status == 200 and head.body == b"" and int(head.headers["content-length"]) > 0
@@ -424,7 +424,7 @@ def test_static_paths_cannot_escape_the_root(server, static_root, path):
     assert b"OUTSIDE-CONTENT" not in r.body and b"DOTFILE-CONTENT" not in r.body
     assert r.status in (200, 404)                       # SPA fallback or not found, never the file
     if r.status == 200:
-        assert "Keel Studio" in r.text
+        assert "Trace Studio" in r.text
 
 
 def test_resolve_rejects_traversal_directly(tmp_path):
@@ -453,8 +453,8 @@ def test_not_built_page_when_studio_is_missing(server, tmp_path, monkeypatch):
 
 
 def test_serve_starts_and_stops_gracefully(example_ws):
-    env = dict(os.environ, PYTHONPATH=str(HOST_DIR), PYTHONUNBUFFERED="1", KEEL_SIM_SPEED="50")
-    code = ("import sys; from keel.server.app import serve; "
+    env = dict(os.environ, PYTHONPATH=str(HOST_DIR), PYTHONUNBUFFERED="1", TRACE_SIM_SPEED="50")
+    code = ("import sys; from trace_qnx.server.app import serve; "
             "serve(sys.argv[1], host='127.0.0.1', port=0)")
     kwargs: dict = {}
     if os.name == "nt":
@@ -472,7 +472,7 @@ def test_serve_starts_and_stops_gracefully(example_ws):
         proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
         out, _ = proc.communicate(timeout=20)
         assert proc.returncode == 0, out
-        assert "Keel server stopped." in out
+        assert "Trace server stopped." in out
     finally:
         if proc.poll() is None:
             proc.kill()

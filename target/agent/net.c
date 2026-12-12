@@ -139,21 +139,21 @@ static void ack_err(const char *cmd, const char *error) { ack(cmd, 0, error, NUL
 
 static void cmd_hello(char **t, int n)
 {
-    if (n != 2 || strcmp(t[1], KEEL_PROTOCOL) != 0) {
+    if (n != 2 || strcmp(t[1], TRC_PROTOCOL) != 0) {
         char e[128];
         snprintf(e, sizeof e, "unsupported protocol '%s' (this agent speaks %s)",
-                 n > 1 ? t[1] : "", KEEL_PROTOCOL);
+                 n > 1 ? t[1] : "", TRC_PROTOCOL);
         ack_err("HELLO", e);
         return;
     }
-    ack("HELLO", 1, "keel-agent " KEEL_AGENT_VERSION, "info", g_agent.info_json);
+    ack("HELLO", 1, "trace-agent " TRC_AGENT_VERSION, "info", g_agent.info_json);
 }
 
 static int read_body(reader *rd, const char *cmd, char **t, int n, char **body, size_t *len)
 {
     uint64_t v;
     *body = NULL;
-    if (n != 2 || keel_parse_u64(t[1], &v) != 0) {
+    if (n != 2 || trc_parse_u64(t[1], &v) != 0) {
         ack_err(cmd, "usage: <CMD> <nbytes> followed by the body");
         return 1;                            /* recoverable: no body was announced */
     }
@@ -178,7 +178,7 @@ static int read_body(reader *rd, const char *cmd, char **t, int n, char **body, 
 
 static void cmd_load(char *body, size_t len)
 {
-    keel_contracts *c = NULL;
+    trc_contracts *c = NULL;
     kct_index ix;
     char err[256], detail[64];
     size_t nsvc;
@@ -188,20 +188,20 @@ static void cmd_load(char *body, size_t len)
         free(body);
         return;
     }
-    if (keel_contracts_parse(body, len, &c, err, sizeof err) != 0) {
+    if (trc_contracts_parse(body, len, &c, err, sizeof err) != 0) {
         ack_err("LOAD", err);
         free(body);
         return;
     }
     if (kidx_build(body, len, &ix) != 0) {
-        keel_contracts_free(c);
+        trc_contracts_free(c);
         ack_err("LOAD", "out of memory");
         free(body);
         return;
     }
     run_wait();                              /* a finished run may still reference the old set */
     pthread_mutex_lock(&g_agent.lock);
-    keel_contracts_free(g_agent.contracts);
+    trc_contracts_free(g_agent.contracts);
     kidx_free(&g_agent.kidx);
     free(g_agent.kct_text);
     g_agent.contracts = c;
@@ -210,7 +210,7 @@ static void cmd_load(char *body, size_t len)
     g_agent.kct_len = len;
     pthread_mutex_unlock(&g_agent.lock);
 
-    nsvc = keel_contracts_service_count(c);
+    nsvc = trc_contracts_service_count(c);
     snprintf(detail, sizeof detail, "%u service%s", (unsigned)nsvc, nsvc == 1 ? "" : "s");
     agent_log("loaded contracts: %s", detail);
     ack_ok("LOAD", detail);
@@ -338,7 +338,7 @@ static void *session_main(void *arg)
         int n = read_line(rd, line, sizeof line);
         if (n < 0)
             break;
-        n = keel_tokenize(line, t, NET_MAX_TOKENS);
+        n = trc_tokenize(line, t, NET_MAX_TOKENS);
         if (n == 0)
             continue;
         if (n > NET_MAX_TOKENS) {

@@ -5,11 +5,12 @@
  *     tracelogger -w -n 0 -s <seconds> -f <trace_dir>/<run_id>.kev
  * for the run (wide mode, so user string events keep their text), stops it with SIGINT at
  * teardown so it flushes and closes the file, and reports the size in the `trace stopped`
- * event. The host then fetches the file with FETCH_TRACE.
+ * event. The host then fetches the file with FETCH_TRACE. Only the latest trace is kept:
+ * one is about 40 MB, and on the QEMU image the trace directory is RAM.
  *
  * Markers: every run start/end, mark, applied fault and violation is inserted into the
- * kernel trace as a _NTO_TRACE_INSERTUSRSTREVENT user event (codes KEEL_TRACE_CODE_*), so
- * System Profiler shows Keel's evidence on the same timeline as scheduling and IPC.
+ * kernel trace as a _NTO_TRACE_INSERTUSRSTREVENT user event (codes TRC_TRACE_CODE_*), so
+ * System Profiler shows Trace's evidence on the same timeline as scheduling and IPC.
  * TraceEvent() is harmless when no trace is running.
  *
  * tracelogger needs PROCMGR_AID_TRACE (root has it). Inserting user events with
@@ -43,6 +44,7 @@ extern char **environ;
 
 static pid_t g_tl_pid = -1;
 static char  g_tl_path[PATH_MAX];
+static char  g_tl_log[PATH_MAX];
 
 static int mkdir_p(const char *dir)
 {
@@ -91,6 +93,12 @@ int trace_start(const char *run_id, uint32_t duration_ms, char *path, size_t pat
         snprintf(err, errlen, "trace path too long");
         return -1;
     }
+    /* Files this agent wrote for its previous run; nothing else in the directory is touched. */
+    if (g_tl_path[0] != '\0')
+        unlink(g_tl_path);
+    if (g_tl_log[0] != '\0')
+        unlink(g_tl_log);
+    g_tl_path[0] = g_tl_log[0] = '\0';
     unlink(path);
     if ((size_t)snprintf(logpath, sizeof logpath, "%s/%s.tracelogger.log", g_agent.trace_dir,
                          run_id) >= sizeof logpath) {
@@ -135,7 +143,8 @@ int trace_start(const char *run_id, uint32_t duration_ms, char *path, size_t pat
         return -1;
     }
     agent_strlcpy(g_tl_path, path, sizeof g_tl_path);
-    keel_sleep_until(keel_mono_ns() + TRACE_STARTUP_NS);
+    agent_strlcpy(g_tl_log, logpath, sizeof g_tl_log);
+    trc_sleep_until(trc_mono_ns() + TRACE_STARTUP_NS);
     {
         int status;
         if (waitpid(g_tl_pid, &status, WNOHANG) == g_tl_pid) {
@@ -159,14 +168,14 @@ long trace_stop(void)
     if (g_tl_pid <= 0)
         return -1;
     kill(g_tl_pid, SIGINT);                  /* tracelogger flushes and exits on SIGINT */
-    deadline = keel_mono_ns() + (uint64_t)TRACE_STOP_GRACE_MS * 1000000u;
-    while (keel_mono_ns() < deadline) {
+    deadline = trc_mono_ns() + (uint64_t)TRACE_STOP_GRACE_MS * 1000000u;
+    while (trc_mono_ns() < deadline) {
         pid_t w = waitpid(g_tl_pid, &status, WNOHANG);
         if (w == g_tl_pid || (w == -1 && errno == ECHILD)) {
             reaped = 1;
             break;
         }
-        keel_sleep_until(keel_mono_ns() + 20000000u);
+        trc_sleep_until(trc_mono_ns() + 20000000u);
     }
     if (!reaped) {
         kill(g_tl_pid, SIGKILL);

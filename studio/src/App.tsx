@@ -6,7 +6,7 @@ import { MOCK_MODE } from './api';
 import { AppProvider, useApp, useTheme } from './lib/appContext';
 import { href, navigate, useRoute, type Route } from './lib/router';
 import { useHotkeys } from './lib/hooks';
-import { BrandMark, Dialog, Kbd, SimBadge, ToastProvider } from './components/ui';
+import { BrandLogo, Dialog, Kbd, SimBadge, ToastProvider } from './components/ui';
 import { OverviewPage } from './views/Overview';
 import { ContractsPage } from './views/Contracts';
 import { RunPage } from './views/Run';
@@ -55,11 +55,8 @@ function Shell() {
     <div className="app">
       <nav className="sidebar" aria-label="Main">
         <div className="brand">
-          <BrandMark />
-          <div>
-            <div className="brand-name">Keel Studio</div>
-            <div className="brand-sub">QNX 8.0 contracts</div>
-          </div>
+          <BrandLogo />
+          <div className="brand-sub">Studio for QNX 8.0</div>
         </div>
         {NAV.map((n) => (
           <a key={n.key} className="nav-item" href={n.key === 'run' && liveRunId ? href({ name: 'run', runId: liveRunId }) : href(n.route)}
@@ -79,7 +76,7 @@ function Shell() {
             <span className="muted">Host</span>
             {statusError
               ? <span className="row" style={{ color: 'var(--fail)', gap: 5 }}><Unplug size={12} /> offline</span>
-              : <span className="mono">{status ? `keel ${status.version}` : '…'}</span>}
+              : <span className="mono">{status ? `trace ${status.version}` : '…'}</span>}
           </div>
           <div className="row">
             <span className="muted">AI assist</span>

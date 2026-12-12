@@ -3,7 +3,7 @@
 > **WARNING: THESE ARE NOT QNX HEADERS.**
 > **They are never used for real builds and must never be put on a qcc include path.**
 
-The files under `compat/sys/` declare *only* the QNX Neutrino APIs that the Keel agent, shim and
+The files under `compat/sys/` declare *only* the QNX Neutrino APIs that the Trace agent, shim and
 demo sources use, with the prototypes copied from the QNX SDP 8.0 C Library Reference. They exist so
 that `target/syntax_check.ps1` can run
 
@@ -20,7 +20,7 @@ What these stubs are **not**:
 - Numeric constants (`_NTO_TRACE_INSERTUSRSTREVENT`, `_NTO_TIMEOUT_*`, structure padding, ...) are
   placeholders chosen to be type-correct. They are **not** the values in the real QNX headers, so no
   binary built against them would ever work.
-- Structure layouts list only the members Keel touches, in the documented order, not the full
+- Structure layouts list only the members Trace touches, in the documented order, not the full
   QNX definitions.
 
 Real builds use `qcc -Vgcc_ntox86_64` / `-Vgcc_ntoaarch64le` with the SDP's own

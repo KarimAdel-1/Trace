@@ -1,4 +1,4 @@
-"""The ``keel`` command line: exit codes and output of every subcommand (in-process)."""
+"""The ``trace`` command line: exit codes and output of every subcommand (in-process)."""
 
 from __future__ import annotations
 
@@ -8,16 +8,16 @@ import sys
 import pytest
 
 from conftest import EXAMPLES_DIR, HOST_DIR
-from keel import __version__
-from keel.cli import Style, build_parser, main
+from trace_qnx import __version__
+from trace_qnx.cli import Style, build_parser, main
 
 
 @pytest.fixture(autouse=True)
 def plain_env(monkeypatch):
     monkeypatch.setenv("NO_COLOR", "1")
-    monkeypatch.setenv("KEEL_SIM_SPEED", "100")
-    monkeypatch.delenv("KEEL_WORKSPACE", raising=False)
-    monkeypatch.delenv("KEEL_TARGET", raising=False)
+    monkeypatch.setenv("TRACE_SIM_SPEED", "100")
+    monkeypatch.delenv("TRACE_WORKSPACE", raising=False)
+    monkeypatch.delenv("TRACE_TARGET", raising=False)
     monkeypatch.delenv("FORCE_COLOR", raising=False)
 
 
@@ -35,7 +35,7 @@ def test_compile_contract_prints_kct(capsys):
 
 def test_compile_scenario_cross_checks_sibling_contracts(capsys, tmp_path):
     code, out, _ = run_cli(capsys, "compile", str(EXAMPLES_DIR / "scenarios" / "priority_inversion.yaml"))
-    assert code == 0 and out.startswith("kst 1\n") and "launch fusion - 1 /tmp/keel/fusion -p 10" in out
+    assert code == 0 and out.startswith("kst 1\n") and "launch fusion - 1 /tmp/trace/fusion -p 10" in out
     bad = tmp_path / "scenarios"
     bad.mkdir()
     (tmp_path / "contracts").mkdir()
@@ -93,10 +93,10 @@ def test_full_workflow_run_show_report_regress(capsys, example_ws, tmp_path):
     code, out, _ = run_cli(capsys, "run", "priority_inversion", "-w", ws, "--target", "sim", "--run-id", "pi-run-1")
     assert code == 1                                         # the story: priority inversion fails
     assert "[SIMULATED]" in out and "VIOLATION timing.reply_within" in out and "FAIL" in out
-    assert "keel regress pi-run-1" in out
+    assert "trace regress pi-run-1" in out
 
     code, out, _ = run_cli(capsys, "run", "priority_fixed", "-w", ws, "--run-id", "pf-run-1")
-    assert code == 0 and "PASS" in out and "keel regress" not in out
+    assert code == 0 and "PASS" in out and "trace regress" not in out
 
     code, out, _ = run_cli(capsys, "runs", "-w", ws)
     assert code == 0 and "pi-run-1" in out and "pf-run-1" in out and "SIM" in out
@@ -124,7 +124,7 @@ def test_run_errors(capsys, example_ws):
     code, _, err = run_cli(capsys, "run", "no_such_scenario", "-w", ws)
     assert code == 2 and "unknown scenario" in err and "priority_inversion" in err
     code, out, err = run_cli(capsys, "run", "nominal", "-w", ws, "--target", "127.0.0.1:1")
-    assert code == 2 and "cannot connect" in err and "keel doctor" in out
+    assert code == 2 and "cannot connect" in err and "trace doctor" in out
 
 
 def test_show_unknown_and_ambiguous_runs(capsys, example_ws):
@@ -141,11 +141,11 @@ def test_show_unknown_and_ambiguous_runs(capsys, example_ws):
 
 
 def test_doctor(capsys, example_ws, fake_agent, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-secret-value")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
     agent = fake_agent()
     code, out, _ = run_cli(capsys, "doctor", "-w", str(example_ws.root), "--target", agent.target)
     assert code == 0 and "all good" in out
-    assert "keel-agent 0.1.0 on QNX 8.0.0 x86_64" in out
+    assert "trace-agent 0.1.0 on QNX 8.0.0 x86_64" in out
     assert "sk-test-secret-value" not in out and "value hidden" in out
     code, out, _ = run_cli(capsys, "doctor", "-w", str(example_ws.root), "--target", "127.0.0.1:1",
                            "--timeout", "1")
@@ -175,7 +175,7 @@ def test_style_degrades_without_tty(monkeypatch):
     assert forced("x", "red", "bold") == "\x1b[31;1mx\x1b[0m"
 
 
-def test_python_dash_m_keel_version():
-    proc = subprocess.run([sys.executable, "-m", "keel", "--version"], cwd=str(HOST_DIR),
+def test_python_dash_m_trace_qnx_version():
+    proc = subprocess.run([sys.executable, "-m", "trace_qnx", "--version"], cwd=str(HOST_DIR),
                           capture_output=True, text=True, timeout=60)
-    assert proc.returncode == 0 and proc.stdout.strip() == f"keel {__version__}"
+    assert proc.returncode == 0 and proc.stdout.strip() == f"trace {__version__}"

@@ -160,8 +160,8 @@ export function RunPage({ runId, initialScenario }: { runId?: string; initialSce
           <EmptyState icon={<FlaskConical size={18} />} title={scenario ? `Ready to run ${scenario}` : 'Pick a scenario'}
             action={<button className="btn btn-primary" onClick={start} disabled={starting || !scenario}><Play size={14} /> Start run</button>}>
             {targetInfo?.simulated !== false
-              ? 'The simulator speaks the exact keel-agent protocol; its evidence is labelled SIMULATED.'
-              : `Keel will load the contracts and scenario onto ${targetInfo?.label ?? target} and stream evidence live.`}
+              ? 'The simulator speaks the exact trace-agent protocol; its evidence is labelled SIMULATED.'
+              : `Trace will load the contracts and scenario onto ${targetInfo?.label ?? target} and stream evidence live.`}
           </EmptyState>
         </section>
       ) : (

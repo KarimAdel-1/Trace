@@ -1,6 +1,6 @@
-# Contributing to Keel
+# Contributing to Trace
 
-Thanks for helping. Keel is small on purpose; these rules keep it trustworthy.
+Thanks for helping. Trace is small on purpose; these rules keep it trustworthy.
 
 ## Ground rules
 
@@ -13,7 +13,7 @@ Thanks for helping. Keel is small on purpose; these rules keep it trustworthy.
   marked as such wherever it is shown.
 - **No safety-certification claims** in code, docs or UI.
 - **The engine is portable C99** (`target/engine`): no OS calls, no global state, only the headers
-  listed in [`target/engine/README.md`](target/engine/README.md). `keel_engine.h` is frozen for v1.
+  listed in [`target/engine/README.md`](target/engine/README.md). `trc_engine.h` is frozen for v1.
 - **`target/compat` is not QNX.** Never add it to a `qcc` include path.
 
 ## Before you open a pull request
@@ -25,7 +25,7 @@ cd host && python -m pip install -e ".[test]" && python -m pytest -q
 sh target/engine/host_test.sh                 # or target\engine\host_test.ps1 on Windows
 sh .github/scripts/target_checks.sh           # or target\syntax_check.ps1 -Strict and
                                               #    target\agent\tests\run_tests.ps1 on Windows
-cd studio && npm ci && npm run build          # rebuilds host/keel/server/static; commit the result
+cd studio && npm ci && npm run build          # rebuilds host/trace_qnx/server/static; commit the result
 ```
 
 The C checks need [`zig`](https://ziglang.org) (`zig cc`); no QNX SDP is required for them. If you
@@ -40,6 +40,6 @@ table in the README only with results you observed.
 
 ## Licensing
 
-Keel is licensed under the [Apache License 2.0](LICENSE). By submitting a contribution you agree
+Trace is licensed under the [Apache License 2.0](LICENSE). By submitting a contribution you agree
 that it is licensed under the same terms (section 5 of the license). New source files carry
 `SPDX-License-Identifier: Apache-2.0`. Do not put personal contact details in source files.

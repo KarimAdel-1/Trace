@@ -1,15 +1,15 @@
-# libkeel-engine
+# libtrace-engine
 
-The portable contract engine behind Keel. It parses compiled contracts (KCT v1), turns raw
+The portable contract engine behind Trace. It parses compiled contracts (KCT v1), turns raw
 message-passing observations into evidence events, and decides, deterministically, which of
-them violate a contract. The same C99 sources run inside `keel-agent` on QNX 8.0 and in the
+them violate a contract. The same C99 sources run inside `trace-agent` on QNX 8.0 and in the
 host unit tests.
 
-- **Public API:** [`include/keel_engine.h`](include/keel_engine.h) (frozen, v1)
+- **Public API:** [`include/trc_engine.h`](include/trc_engine.h) (frozen, v1)
 - **Formats:** [`docs/PROTOCOL.md`](../../docs/PROTOCOL.md) sections 2 (KCT) and 5 (events)
 - **Dependencies:** none. C99 and `<stdint.h> <stddef.h> <string.h> <stdio.h> <stdlib.h>
   <math.h> <limits.h> <ctype.h> <inttypes.h>`. No OS calls and no global state, so separate
-  `keel_checker` instances are independent and can be used from different threads.
+  `trc_checker` instances are independent and can be used from different threads.
 
 ## Layout
 
@@ -18,9 +18,9 @@ host unit tests.
 | `src/kct_parse.c` | Strict, single-pass KCT v1 parser. It enforces every limit and reports precise `line N: reason` errors |
 | `src/checker.c` | The checker. It covers all 16 violation rules, the pending-send table, tick-based timing and statistics |
 | `src/decode.c` | Field types, little-endian decode/encode, number parsing, comparison and shortest round-trip formatting |
-| `src/stub.c` | `keel_contracts_build_stub_reply`, the replies a stub server sends for a missing component |
-| `src/json.c` | JSON Lines serialisation of events and `keel_json_escape` |
-| `src/keel_internal.h` | Private data model shared by the translation units |
+| `src/stub.c` | `trc_contracts_build_stub_reply`, the replies a stub server sends for a missing component |
+| `src/json.c` | JSON Lines serialisation of events and `trc_json_escape` |
+| `src/trc_internal.h` | Private data model shared by the translation units |
 | `tests/*.c` | Dependency-free test harness and suites (parser, checker, stub, JSON) |
 | `tests/kct_check.c` | `kct-check`, a CLI that validates a `.kct` bundle with the real parser |
 | `tests/fuzz/fuzz_engine.c` | Seeded fuzz harness: mutated KCT, random observation streams, invariant checks |
@@ -42,9 +42,9 @@ The script runs four steps:
 4. The fuzz harness, under UBSan, for 20000 iterations (about 15 s).
 
 It exits non-zero on any warning, failed check or sanitizer report. Binaries go to
-`<temp>/keel_engine_tests` (`-OutDir` / `OUT_DIR` to change, `-NoSanitize` / `NO_SANITIZE=1`
+`<temp>/trc_engine_tests` (`-OutDir` / `OUT_DIR` to change, `-NoSanitize` / `NO_SANITIZE=1`
 to skip the sanitizer, `-FuzzIterations` / `FUZZ_ITERATIONS` to change step 4, 0 to skip it).
-On QNX the engine is compiled into `keel-agent` by `target/common.mk`.
+On QNX the engine is compiled into `trace-agent` by `target/common.mk`.
 
 ### Fuzzing
 
@@ -126,10 +126,10 @@ checked.
 | `reply.size` | Declared reply outside its size bounds | msg, reply |
 | `reply.field` | Any field constraint failing on the reply | msg, reply |
 | `timing.reply_within` | `latency_ns > within_us × 1000`, measured from MsgSend start to reply received | msg, reply |
-| `timing.no_reply` | Raised by `keel_checker_tick` once the request has gone unanswered for `within_us + max(within_us, 100 ms)`. The violation is timestamped at that moment | msg |
+| `timing.no_reply` | Raised by `trc_checker_tick` once the request has gone unanswered for `within_us + max(within_us, 100 ms)`. The violation is timestamped at that moment | msg |
 | `transport.error` | MsgSend failed: an ERROR observation or a negative status. The text includes the QNX errno name, for example `ETIMEDOUT (errno 260)` | msg (if seen), reply |
 | `pulse.period` (warning) | Interval between consecutive pulses outside `period ± jitter` | previous pulse, pulse, `pulse.missing` (if any) |
-| `pulse.missing` | Raised by `keel_checker_tick` once per gap, when a periodic pulse that has been seen is not seen within `period + jitter`. Timestamped when it became overdue | last pulse |
+| `pulse.missing` | Raised by `trc_checker_tick` once per gap, when a periodic pulse that has been seen is not seen within `period + jitter`. Timestamped when it became overdue | last pulse |
 
 Further details:
 
@@ -140,7 +140,7 @@ Further details:
   there is no request to hold it to.
 - **Reply direction.** A reply's `src` is the server, with `tid` and `prio` set to -1, and its `dst` is the client.
 - **Pending sends.** Outstanding sends live in a fixed 2048-slot open-addressing hash table holding at most 1024 live
-  entries. It uses backward-shift deletion and never calls malloc after `keel_checker_new`. When 1024 sends are
+  entries. It uses backward-shift deletion and never calls malloc after `trc_checker_new`. When 1024 sends are
   outstanding, which means replies are being lost, the oldest is evicted. A later reply to it is
   then unpaired.
 - **Message text.** Messages are written for engineers, for example `BRAKE_ACK arrived 7.21 ms after BRAKE_REQ; contract
@@ -150,12 +150,12 @@ Further details:
   pulse intervals clamp to `INT64_MAX`. A corrupt or far-future `t_ns` can never make
   `timing.no_reply` fire early, or produce a negative latency. Time that goes backwards gives a
   latency or interval of 0.
-- **Simulator parity.** These semantics are mirrored by the host simulator (`host/keel/sim/checker.py`). The host
+- **Simulator parity.** These semantics are mirrored by the host simulator (`host/trace_qnx/sim/checker.py`). The host
   test `test_sim_engine_parity.py` compiles this engine and compares every event byte for byte.
 
 ## Stub replies
 
-`keel_contracts_build_stub_reply` lays out the request's declared `rmsg` in three passes, each
+`trc_contracts_build_stub_reply` lays out the request's declared `rmsg` in three passes, each
 overriding the one before:
 
 1. Zero bytes, with the reply type at offset 0.
@@ -169,7 +169,7 @@ length, 0 if the request has no reply, or -1 if the request is unknown or `reply
 
 ## JSON
 
-`keel_event_to_json` writes one line in the exact key order of PROTOCOL.md section 5, with
+`trc_event_to_json` writes one line in the exact key order of PROTOCOL.md section 5, with
 `"simulated":false`.
 
 - **Strings.** Escaped per RFC 8259, with control characters as `\u00XX`. Invalid UTF-8 becomes `�`.

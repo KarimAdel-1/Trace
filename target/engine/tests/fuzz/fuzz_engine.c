@@ -1,5 +1,5 @@
 /*
- * fuzz_engine.c - deterministic, seeded fuzz harness for libkeel-engine.
+ * fuzz_engine.c - deterministic, seeded fuzz harness for libtrace-engine.
  *
  *   fuzz_engine [iterations] [seed]          defaults: 200000, 0x6b65656c
  *
@@ -47,8 +47,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "keel_engine.h"
-#include "keel_internal.h"
+#include "trc_engine.h"
+#include "trc_internal.h"
 #include "../test_util.h"
 
 /* ------------------------------------------------------------------------- PRNG */
@@ -116,9 +116,9 @@ static arena g_text, g_payload, g_reply;
 /* ------------------------------------------------------------------------- corpus */
 
 static const char *const SEEDS[] = {
-    /* the brake-by-wire demo, as keel's compiler emits it */
+    /* the brake-by-wire demo, as trace's compiler emits it */
     "kct 1\n"
-    "service keel_demo/brake_ctrl brake_ctrl\n"
+    "service trace_demo/brake_ctrl brake_ctrl\n"
     "msg BRAKE_INIT type 0x2000 size 4 4 reply BRAKE_ACK within_us 5000\n"
     "field BRAKE_INIT version u16 2 eq 1\n"
     "msg BRAKE_REQ type 0x2001 size 16 16 reply BRAKE_ACK within_us 5000 min_prio 15\n"
@@ -134,7 +134,7 @@ static const char *const SEEDS[] = {
     "trans idle BRAKE_INIT armed\n"
     "trans armed BRAKE_REQ armed\n"
     "end\n"
-    "service keel_demo/fusion radar_fusion\n"
+    "service trace_demo/fusion radar_fusion\n"
     "msg RADAR_FRAME type 0x1001 size 16 16 reply RADAR_ACK within_us 2000\n"
     "field RADAR_FRAME seq u32 4 monotonic\n"
     "field RADAR_FRAME range_m f32 8\n"
@@ -401,7 +401,7 @@ static void die(const char *what)
 
 typedef struct {
     uint64_t first_seq, next_seq;
-    unsigned char kind[SEQ_LOG];       /* 0 = reserved, else keel_event_kind; indexed seq-first */
+    unsigned char kind[SEQ_LOG];       /* 0 = reserved, else trc_event_kind; indexed seq-first */
     uint64_t t[SEQ_LOG];
     uint64_t n_msg, n_reply, n_pulse, n_err, n_warn;
     int      overflowed;
@@ -442,14 +442,14 @@ static int utf8_ok(const unsigned char *s, size_t n)
     return 1;
 }
 
-static void check_json(const keel_event *ev)
+static void check_json(const trc_event *ev)
 {
-    size_t n = keel_event_to_json(ev, chance(10) ? "run\"\\\x01\xff" : "fuzz", g_json, sizeof g_json);
+    size_t n = trc_event_to_json(ev, chance(10) ? "run\"\\\x01\xff" : "fuzz", g_json, sizeof g_json);
     size_t cap, m;
     if (n >= sizeof g_json)
         die("event JSON larger than 32 KiB");
     if (strlen(g_json) != n)
-        die("keel_event_to_json return value != strlen");
+        die("trc_event_to_json return value != strlen");
     if (!json_valid(g_json))
         die("event JSON is not valid JSON");
     if (!utf8_ok((const unsigned char *)g_json, n))
@@ -459,21 +459,21 @@ static void check_json(const keel_event *ev)
     /* truncated serialisation: same return value, NUL-terminated prefix, nothing past cap */
     if (!chance(250))
         return;
-    m = keel_event_to_json(ev, "fuzz", g_json, sizeof g_json);
+    m = trc_event_to_json(ev, "fuzz", g_json, sizeof g_json);
     cap = rn((uint32_t)m + 2);
     memset(g_json2, 'Q', cap + 1);
-    if (keel_event_to_json(ev, "fuzz", cap ? g_json2 : NULL, cap) != m)
-        die("truncated keel_event_to_json returned a different length");
+    if (trc_event_to_json(ev, "fuzz", cap ? g_json2 : NULL, cap) != m)
+        die("truncated trc_event_to_json returned a different length");
     if (cap > 0) {
         size_t pl = strlen(g_json2);
         if (pl != (m < cap ? m : cap - 1) || memcmp(g_json2, g_json, pl) != 0)
             die("truncated JSON is not a NUL-terminated prefix");
     }
     if (g_json2[cap] != 'Q')
-        die("keel_event_to_json wrote past cap");
+        die("trc_event_to_json wrote past cap");
 }
 
-static void on_event(void *ctx, const keel_event *ev)
+static void on_event(void *ctx, const trc_event *ev)
 {
     runlog *L = &g_log;
     size_t i, j;
@@ -482,7 +482,7 @@ static void on_event(void *ctx, const keel_event *ev)
     if (ev->seq != L->next_seq)
         die("seq is not the next expected seq");
     L->next_seq++;
-    if (ev->kind < KEEL_EV_MSG || ev->kind > KEEL_EV_VIOLATION)
+    if (ev->kind < TRC_EV_MSG || ev->kind > TRC_EV_VIOLATION)
         die("unknown event kind");
     if (!terminated(ev->service, sizeof ev->service) || !terminated(ev->msg_id, sizeof ev->msg_id) ||
         !terminated(ev->src.comp, sizeof ev->src.comp) || !terminated(ev->dst.comp, sizeof ev->dst.comp) ||
@@ -490,8 +490,8 @@ static void on_event(void *ctx, const keel_event *ev)
         !terminated(ev->expected, sizeof ev->expected) ||
         !terminated(ev->observed, sizeof ev->observed) || !terminated(ev->message, sizeof ev->message))
         die("event string not NUL-terminated inside its array");
-    if (ev->payload_len > KEEL_PAYLOAD_MAX || ev->decoded_count > KEEL_MAX_DECODED ||
-        ev->evidence_count > KEEL_MAX_EVIDENCE)
+    if (ev->payload_len > TRC_PAYLOAD_MAX || ev->decoded_count > TRC_MAX_DECODED ||
+        ev->evidence_count > TRC_MAX_EVIDENCE)
         die("event count field out of bounds");
     /* An unterminated observation string (filled with 'Z', next member also 'Z') must not be
      * read past its array. */
@@ -507,15 +507,15 @@ static void on_event(void *ctx, const keel_event *ev)
     }
 
     switch (ev->kind) {
-    case KEEL_EV_MSG:   L->n_msg++; break;
-    case KEEL_EV_REPLY:
+    case TRC_EV_MSG:   L->n_msg++; break;
+    case TRC_EV_REPLY:
         L->n_reply++;
         if (ev->latency_ns < -1)
             die("reply latency_ns < -1");
         break;
-    case KEEL_EV_PULSE: L->n_pulse++; break;
-    case KEEL_EV_VIOLATION: {
-        int known = 0, is_warn = ev->severity == KEEL_SEV_WARNING;
+    case TRC_EV_PULSE: L->n_pulse++; break;
+    case TRC_EV_VIOLATION: {
+        int known = 0, is_warn = ev->severity == TRC_SEV_WARNING;
         for (i = 0; i < sizeof RULES / sizeof RULES[0]; i++)
             if (strcmp(ev->rule, RULES[i]) == 0)
                 known = 1;
@@ -539,7 +539,7 @@ static void on_event(void *ctx, const keel_event *ev)
             k = L->kind[s - L->first_seq];
             if (k == 0)
                 die("evidence cites a reserved (non-engine) seq");
-            if (k == KEEL_EV_VIOLATION && !(strcmp(ev->rule, "pulse.period") == 0 && i == 2))
+            if (k == TRC_EV_VIOLATION && !(strcmp(ev->rule, "pulse.period") == 0 && i == 2))
                 die("evidence cites a violation");
             if ((strcmp(ev->rule, "timing.no_reply") == 0 || strcmp(ev->rule, "pulse.missing") == 0) &&
                 ev->t_ns < L->t[s - L->first_seq])
@@ -558,16 +558,16 @@ static void fill_name(char *dst, size_t cap, const char *name)
     if (chance(30)) {                 /* fill the whole array, no NUL */
         memset(dst, 'Z', cap);
     } else {
-        keel_strlcpy(dst, name, cap);
+        trc_strlcpy(dst, name, cap);
     }
 }
 
-static void random_endpoint(keel_endpoint *e)
+static void random_endpoint(trc_endpoint *e)
 {
     static const char *const comps[] = { "fusion", "brake_ctrl", "", "radar", "k\"e\\l\x01\xff" };
     memset(e, 0, sizeof *e);
     fill_name(e->comp, sizeof e->comp, comps[rn(5)]);
-    if ((unsigned char)e->comp[0] == 'Z' && e->comp[KEEL_NAME_MAX - 1] == 'Z') {
+    if ((unsigned char)e->comp[0] == 'Z' && e->comp[TRC_NAME_MAX - 1] == 'Z') {
         e->pid = 0x5A5A5A5A;          /* 'ZZZZ': an over-read would run on into these */
         e->tid = 0x5A5A5A5A;
         e->prio = chance(500) ? 0x5A5A5A5A : (int32_t)rn(64);
@@ -656,24 +656,24 @@ static uint64_t next_time(obs_state *st)
     return st->t;
 }
 
-static const kservice *pick_service(const keel_contracts *c, char *name_out)
+static const kservice *pick_service(const trc_contracts *c, char *name_out)
 {
     uint32_t r = rn(100);
     if (c->nsvc > 0 && r < 85) {
         const kservice *s = c->svc[rn((uint32_t)c->nsvc)];
-        keel_strlcpy(name_out, s->name, KEEL_SERVICE_MAX);
+        trc_strlcpy(name_out, s->name, TRC_SERVICE_MAX);
         return s;
     }
     if (r < 92)
-        keel_strlcpy(name_out, "unknown/svc", KEEL_SERVICE_MAX);
+        trc_strlcpy(name_out, "unknown/svc", TRC_SERVICE_MAX);
     else
-        memset(name_out, 'Z', KEEL_SERVICE_MAX);        /* no NUL at all */
+        memset(name_out, 'Z', TRC_SERVICE_MAX);        /* no NUL at all */
     return NULL;
 }
 
-static void one_observation(keel_checker *k, const keel_contracts *c, obs_state *st)
+static void one_observation(trc_checker *k, const trc_contracts *c, obs_state *st)
 {
-    keel_observation o;
+    trc_observation o;
     unsigned char buf[320];
     const kservice *s;
     uint32_t r = rn(100);
@@ -690,7 +690,7 @@ static void one_observation(keel_checker *k, const keel_contracts *c, obs_state 
         if (s != NULL && s->nmsgs > 0 && chance(900))
             m = &s->msgs[rn((uint32_t)s->nmsgs)];       /* sometimes a reply type */
         len = make_payload(m, buf, sizeof buf);
-        o.kind = KEEL_OBS_SEND;
+        o.kind = TRC_OBS_SEND;
         if (chance(100) && st->ncorr > 0)
             o.corr = st->corrs[rn((uint32_t)st->ncorr)];   /* corr reuse */
         else
@@ -709,7 +709,7 @@ static void one_observation(keel_checker *k, const keel_contracts *c, obs_state 
         if (s != NULL && s->nmsgs > 0 && chance(900))
             m = &s->msgs[rn((uint32_t)s->nmsgs)];
         len = make_payload(m, buf, sizeof buf);
-        o.kind = chance(80) ? KEEL_OBS_ERROR : KEEL_OBS_REPLY;
+        o.kind = chance(80) ? TRC_OBS_ERROR : TRC_OBS_REPLY;
         o.status = chance(100) ? -(int32_t)rn(400) : (int32_t)rn(16);
         if (chance(5))
             o.status = INT32_MIN;
@@ -723,7 +723,7 @@ static void one_observation(keel_checker *k, const keel_contracts *c, obs_state 
         o.data = arena_place(&g_payload, buf, len);
         o.len = len;
     } else if (r < 92) {                                /* PULSE */
-        o.kind = KEEL_OBS_PULSE;
+        o.kind = TRC_OBS_PULSE;
         if (s != NULL && s->npulses > 0 && chance(850))
             o.pulse_code = s->pulses[rn((uint32_t)s->npulses)].code;
         else
@@ -734,24 +734,24 @@ static void one_observation(keel_checker *k, const keel_contracts *c, obs_state 
             o.len = 8;
         }
     } else if (r < 99) {
-        keel_checker_tick(k, chance(900) ? o.t_ns : rnd());
+        trc_checker_tick(k, chance(900) ? o.t_ns : rnd());
         return;
     } else {
-        uint64_t sq = keel_checker_reserve_seq(k);
+        uint64_t sq = trc_checker_reserve_seq(k);
         if (sq != g_log.next_seq)
             die("reserve_seq returned an unexpected seq");
         g_log.next_seq++;
         return;
     }
     if (chance(3))
-        o.kind = (keel_obs_kind)(rn(3) == 0 ? 0 : 5 + rn(5));   /* invalid kind: ignored */
-    keel_checker_observe(k, &o);
+        o.kind = (trc_obs_kind)(rn(3) == 0 ? 0 : 5 + rn(5));   /* invalid kind: ignored */
+    trc_checker_observe(k, &o);
 }
 
-static void check_stub(const keel_contracts *c)
+static void check_stub(const trc_contracts *c)
 {
     unsigned char req[320];
-    char mid[KEEL_NAME_MAX];
+    char mid[TRC_NAME_MAX];
     size_t si, len, cap;
     const kservice *s;
     const kmsg *m = NULL;
@@ -767,7 +767,7 @@ static void check_stub(const keel_contracts *c)
     len = make_payload(m, req, sizeof req);
     cap = rn(chance(100) ? 4096 : 80);
     out = arena_place(&g_reply, NULL, cap);
-    n = keel_contracts_build_stub_reply(c, si, arena_place(&g_payload, req, len), len, out, cap,
+    n = trc_contracts_build_stub_reply(c, si, arena_place(&g_payload, req, len), len, out, cap,
                                         chance(500) ? mid : NULL);
     if (n < -1 || (n > 0 && (size_t)n > cap))
         die("stub reply length out of range");
@@ -776,10 +776,10 @@ static void check_stub(const keel_contracts *c)
         die("stub reply does not start with the declared reply type");
 }
 
-static void run_contracts(const keel_contracts *c, size_t nobs)
+static void run_contracts(const trc_contracts *c, size_t nobs)
 {
-    keel_checker *k;
-    keel_checker_stats stt;
+    trc_checker *k;
+    trc_checker_stats stt;
     obs_state st;
     size_t i;
     uint64_t first = chance(50) ? 1 + rnd() % 1000000000000ULL : 1;
@@ -794,17 +794,17 @@ static void run_contracts(const keel_contracts *c, size_t nobs)
     memset(&st, 0, sizeof st);
     g_log.first_seq = g_log.next_seq = first;
     st.t = chance(900) ? 0 : rnd();
-    k = keel_checker_new(c, first, on_event, NULL);
+    k = trc_checker_new(c, first, on_event, NULL);
     if (k == NULL)
-        die("keel_checker_new failed");
+        die("trc_checker_new failed");
     for (i = 0; i < nobs; i++)
         one_observation(k, c, &st);
     if (chance(20)) {                                   /* overflow the pending table */
-        keel_observation o;
+        trc_observation o;
         memset(&o, 0, sizeof o);
-        o.kind = KEEL_OBS_SEND;
+        o.kind = TRC_OBS_SEND;
         if (c->nsvc > 0)
-            keel_strlcpy(o.service, c->svc[0]->name, sizeof o.service);
+            trc_strlcpy(o.service, c->svc[0]->name, sizeof o.service);
         for (i = 0; i < 1500; i++) {
             unsigned char b[2] = { (unsigned char)rnd(), (unsigned char)rnd() };
             if (c->nsvc > 0 && c->svc[0]->nmsgs > 0)
@@ -813,28 +813,28 @@ static void run_contracts(const keel_contracts *c, size_t nobs)
             o.corr = 0x100000000ULL + i;
             o.data = arena_place(&g_payload, b, 2);
             o.len = 2;
-            keel_checker_observe(k, &o);
+            trc_checker_observe(k, &o);
         }
-        keel_checker_tick(k, UINT64_MAX);
+        trc_checker_tick(k, UINT64_MAX);
         for (i = 0; i < 1500; i += 1 + rn(3)) {
-            o.kind = KEEL_OBS_REPLY;
+            o.kind = TRC_OBS_REPLY;
             o.corr = 0x100000000ULL + i;
             o.t_ns = next_time(&st);
-            keel_checker_observe(k, &o);
+            trc_checker_observe(k, &o);
         }
     }
-    keel_checker_tick(k, st.t);
-    keel_checker_get_stats(k, &stt);
+    trc_checker_tick(k, st.t);
+    trc_checker_get_stats(k, &stt);
     if (stt.msgs != g_log.n_msg || stt.replies != g_log.n_reply || stt.pulses != g_log.n_pulse ||
         stt.violations_error != g_log.n_err || stt.violations_warning != g_log.n_warn)
         die("statistics disagree with the events emitted");
     for (i = 0; i < c->nsvc; i++) {
         size_t m;
         for (m = 0; m < c->svc[i]->nmsgs; m++)
-            (void)keel_checker_max_latency(k, c->svc[i]->name, c->svc[i]->msgs[m].id);
+            (void)trc_checker_max_latency(k, c->svc[i]->name, c->svc[i]->msgs[m].id);
     }
-    (void)keel_checker_max_latency(k, "nope", "nope");
-    keel_checker_free(k);
+    (void)trc_checker_max_latency(k, "nope", "nope");
+    trc_checker_free(k);
 }
 
 static void fuzz_escape(void)
@@ -845,13 +845,13 @@ static void fuzz_escape(void)
         in[i] = (char)(1 + rn(255));
     in[n] = '\0';
     out[0] = '"';
-    m = keel_json_escape(in, out + 1, sizeof out - 3);
+    m = trc_json_escape(in, out + 1, sizeof out - 3);
     if (m >= sizeof out - 3)
-        die("keel_json_escape output too long");
+        die("trc_json_escape output too long");
     out[m + 1] = '"';
     out[m + 2] = '\0';
     if (!json_valid(out) || !utf8_ok((const unsigned char *)out, m + 2))
-        die("keel_json_escape produced invalid JSON / UTF-8");
+        die("trc_json_escape produced invalid JSON / UTF-8");
 }
 
 int main(int argc, char **argv)
@@ -870,7 +870,7 @@ int main(int argc, char **argv)
     t.b = buf;
 
     for (g_iter = 0; g_iter < iters; g_iter++) {
-        keel_contracts *c = NULL;
+        trc_contracts *c = NULL;
         const char *seed = SEEDS[rn(NSEEDS)];
         int nmut = chance(150) ? 0 : 1 + (int)rn(4), i, rc;
         const char *p;
@@ -883,7 +883,7 @@ int main(int argc, char **argv)
 
         /* The text is not NUL-terminated and ends at a guard page. */
         p = (const char *)arena_place(&g_text, t.b, t.n);
-        rc = keel_contracts_parse(p, t.n, &c, chance(50) ? NULL : err, chance(50) ? 1 : sizeof err);
+        rc = trc_contracts_parse(p, t.n, &c, chance(50) ? NULL : err, chance(50) ? 1 : sizeof err);
         if (rc == 0) {
             if (c == NULL)
                 die("parse returned 0 without contracts");
@@ -894,7 +894,7 @@ int main(int argc, char **argv)
             }
             if (chance(200))
                 check_stub(c);
-            keel_contracts_free(c);
+            trc_contracts_free(c);
         } else {
             if (c != NULL)
                 die("failed parse left *out set");
@@ -906,7 +906,7 @@ int main(int argc, char **argv)
         if (rc != 0 && chance(100)) {               /* error text format */
             err[0] = '\0';
             p = (const char *)arena_place(&g_text, t.b, t.n);
-            if (keel_contracts_parse(p, t.n, &c, err, sizeof err) == 0)
+            if (trc_contracts_parse(p, t.n, &c, err, sizeof err) == 0)
                 die("parse is not deterministic");
             if (strncmp(err, "line ", 5) != 0)
                 die("parse error does not start with 'line N: '");

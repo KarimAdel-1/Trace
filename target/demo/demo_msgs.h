@@ -8,13 +8,13 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#ifndef KEEL_DEMO_MSGS_H
-#define KEEL_DEMO_MSGS_H
+#ifndef TRC_DEMO_MSGS_H
+#define TRC_DEMO_MSGS_H
 
 #include <stdint.h>
 
-#define DEMO_FUSION_SERVICE      "keel_demo/fusion"
-#define DEMO_BRAKE_SERVICE       "keel_demo/brake_ctrl"
+#define DEMO_FUSION_SERVICE      "trace_demo/fusion"
+#define DEMO_BRAKE_SERVICE       "trace_demo/brake_ctrl"
 
 /* Message types */
 #define RADAR_FRAME_TYPE         0x1001u
@@ -95,4 +95,4 @@ _Static_assert(sizeof(brake_req_t) == 16, "BRAKE_REQ is 16 bytes");
 _Static_assert(sizeof(brake_ack_t) == 8, "BRAKE_ACK is 8 bytes");
 _Static_assert(sizeof(float) == 4, "f32 fields need a 32-bit float");
 
-#endif /* KEEL_DEMO_MSGS_H */
+#endif /* TRC_DEMO_MSGS_H */

@@ -3,7 +3,7 @@
  * loaded from the store in one request instead of being replayed through the stream. When the
  * server signals the end of a live stream, the stored run (with its final verdict) is fetched once. */
 import { useEffect, useRef, useState } from 'react';
-import { errorMessage, getApi, type KeelApi } from '../api';
+import { errorMessage, getApi, type TraceApi } from '../api';
 import { isRunActive, type RunDetail } from '../types';
 import { RunModel } from './runModel';
 
@@ -71,7 +71,7 @@ export function useRunStream(runId: string | undefined): RunStreamState {
       }
     };
 
-    const startStream = (api: KeelApi) => {
+    const startStream = (api: TraceApi) => {
       setLive(true);
       close = api.streamRun(runId, {
         onEvent: (ev) => {

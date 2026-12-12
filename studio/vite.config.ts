@@ -1,9 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-// Keel Studio is served by `keel serve` from host/keel/server/static.
-// In development, Vite runs on :5173 and proxies the HTTP API to a local `keel serve` on :8787.
+// Trace Studio is served by `trace serve` from host/trace_qnx/server/static.
+// In development, Vite runs on :5173 and proxies the HTTP API to a local `trace serve` on :8787.
 // Relative to the Vite root (this directory); kept free of Node typings so `tsc` needs no @types/node.
-const outDir = '../host/keel/server/static';
+const outDir = '../host/trace_qnx/server/static';
 
 export default defineConfig({
   plugins: [react()],

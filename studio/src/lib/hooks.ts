@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { errorMessage, getApi, type KeelApi } from '../api';
+import { errorMessage, getApi, type TraceApi } from '../api';
 
 export type AsyncState<T> =
   | { status: 'loading'; data?: T; error?: undefined }
@@ -10,7 +10,7 @@ export type AsyncState<T> =
  * Load data from the API. `deps` re-trigger the load; `reload()` refreshes while keeping the
  * previous data visible (no flash of the loading state).
  */
-export function useApi<T>(fn: (api: KeelApi) => Promise<T>, deps: unknown[]): AsyncState<T> & { reload: () => void } {
+export function useApi<T>(fn: (api: TraceApi) => Promise<T>, deps: unknown[]): AsyncState<T> & { reload: () => void } {
   const [state, setState] = useState<AsyncState<T>>({ status: 'loading' });
   const [tick, setTick] = useState(0);
   const fnRef = useRef(fn);

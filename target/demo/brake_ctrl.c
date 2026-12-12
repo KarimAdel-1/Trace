@@ -1,7 +1,7 @@
 /*
  * brake_ctrl - brake-by-wire demo actuator controller. FOR DEMONSTRATION ONLY.
  *
- * Server for keel_demo/brake_ctrl. Protocol: idle --BRAKE_INIT--> armed,
+ * Server for trace_demo/brake_ctrl. Protocol: idle --BRAKE_INIT--> armed,
  * armed --BRAKE_REQ--> armed. Every request is answered with BRAKE_ACK
  * (status 0 = applied, 1 = rejected). A BRAKE_REQ in state idle is rejected.
  *

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Build and run the host unit tests for the OS-independent target-side code
-  (common/keel_ring.h, agent/kst.c, agent/kidx.c, agent/jsonw.c) with zig cc.
+  (common/trc_ring.h, agent/kst.c, agent/kidx.c, agent/jsonw.c) with zig cc.
 #>
 $ErrorActionPreference = 'Stop'
 $target = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -14,7 +14,7 @@ if (-not $zig) {
 }
 if (-not $zig) { Write-Error 'zig not found (winget install zig.zig)'; exit 2 }
 
-$out = Join-Path ([IO.Path]::GetTempPath()) 'keel_target_tests'
+$out = Join-Path ([IO.Path]::GetTempPath()) 'trc_target_tests'
 New-Item -ItemType Directory -Force $out | Out-Null
 $exe = Join-Path $out ('test_agent' + $(if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' }))
 

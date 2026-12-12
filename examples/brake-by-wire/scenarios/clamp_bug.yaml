@@ -7,9 +7,9 @@ contracts: [radar_fusion, brake_ctrl]
 duration_ms: 5000
 trace: false
 launch:
-  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
-  - {component: fusion,     path: /tmp/keel/fusion,     args: ["--clamp-bug"]}
-  - {component: radar,      path: /tmp/keel/radar,      args: []}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/trace/fusion,     args: ["--clamp-bug"]}
+  - {component: radar,      path: /tmp/trace/radar,      args: []}
 stubs: []
 faults: []
 marks: []

@@ -1,11 +1,11 @@
 /*
- * Mock implementation of KeelApi for ?mock=1. Holds an in-memory workspace (brake-by-wire
+ * Mock implementation of TraceApi for ?mock=1. Holds an in-memory workspace (brake-by-wire
  * contracts, scenarios, a few historical runs) and plays live runs back in real time over a fake
  * stream. Everything it returns is marked simulated, exactly like the real simulator's output.
  */
-import { ApiError, type KeelApi, type StreamHandlers } from '../api';
+import { ApiError, type TraceApi, type StreamHandlers } from '../api';
 import type {
-  AiDraft, AiExplanation, CompileResult, ContractDetail, ContractSummary, KeelEvent, RegressionResult,
+  AiDraft, AiExplanation, CompileResult, ContractDetail, ContractSummary, StreamEvent, RegressionResult,
   RunDetail, RunSummary, ScenarioDetail, ScenarioSummary, Status, Target, Verdict, ViolationEvent,
 } from '../types';
 import { compileContractYaml } from './compile';
@@ -16,9 +16,9 @@ interface MockRun {
   summary: RunSummary;
   spec: MockScenarioSpec;
   /** full planned event list (generated up front) */
-  planned: KeelEvent[];
+  planned: StreamEvent[];
   /** events released so far */
-  released: KeelEvent[];
+  released: StreamEvent[];
   verdict: Verdict | null;
   startedPerf: number;
   listeners: Set<StreamHandlers>;
@@ -26,10 +26,10 @@ interface MockRun {
 }
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const AI_MODEL = 'claude-opus-4-5 (mock)';
+const AI_MODEL = 'gpt-6.2-sol (mock)';
 const DISCLAIMER = 'AI hypothesis, not evidence. Verify every claim against the cited events; the verdict is decided by deterministic checks only.';
 
-class MockApi implements KeelApi {
+class MockApi implements TraceApi {
   readonly mock = true;
   private contractsYaml = new Map<string, { path: string; yaml: string }>(Object.entries(MOCK_CONTRACTS));
   private scenariosList: MockScenarioSpec[] = [...MOCK_SCENARIOS];
@@ -81,14 +81,14 @@ class MockApi implements KeelApi {
   async status(): Promise<Status> {
     await delay(120);
     return {
-      version: '0.1.0', ai_enabled: true, ai_model: AI_MODEL, workspace: 'C:/keel/examples/brake-by-wire (mock)',
+      version: '0.1.0', ai_enabled: true, ai_model: AI_MODEL, workspace: 'C:/trace/examples/brake-by-wire (mock)',
       targets: await this.targets(),
     };
   }
 
   async targets(): Promise<Target[]> {
     return [
-      { id: 'sim', label: 'Simulator', simulated: true, connected: true, info: { agent: 'keel-sim', os: 'QNX (simulated)', release: '8.0.0', arch: 'x86_64' } },
+      { id: 'sim', label: 'Simulator', simulated: true, connected: true, info: { agent: 'trace-sim', os: 'QNX (simulated)', release: '8.0.0', arch: 'x86_64' } },
       { id: '10.0.2.15:7878', label: 'QEMU x86_64 (not reachable in mock mode)', simulated: false, connected: false },
     ];
   }
@@ -155,7 +155,7 @@ class MockApi implements KeelApi {
   /** Release every planned event whose timestamp has been reached (real-time pacing). */
   private pump(run: MockRun, stopNow = false): void {
     const elapsedNs = (performance.now() - run.startedPerf) * 1_000_000;
-    const fresh: KeelEvent[] = [];
+    const fresh: StreamEvent[] = [];
     while (run.released.length < run.planned.length) {
       const next = run.planned[run.released.length];
       if (next.t_ns > elapsedNs) break;
@@ -231,7 +231,7 @@ class MockApi implements KeelApi {
     const regName = (name && name.trim()) || `regress_${r.spec.name}`.slice(0, 48);
     const spec: MockScenarioSpec = { ...r.spec, name: regName, is_regression: true, replay: true, path: `regressions/${regName}.yaml`,
       description: `Regression from run ${id}: same launch set, faults and recorded inputs` };
-    const sends = r.released.filter((e) => e.kind === 'msg' && e.msg_id === 'RADAR_FRAME').slice(0, 4) as Extract<KeelEvent, { kind: 'msg' }>[];
+    const sends = r.released.filter((e) => e.kind === 'msg' && e.msg_id === 'RADAR_FRAME').slice(0, 4) as Extract<StreamEvent, { kind: 'msg' }>[];
     const timing = r.released.filter((e): e is ViolationEvent => e.kind === 'violation');
     const rules = [...new Set(timing.map((v) => `${v.rule}|${v.msg_id}`))];
     let yaml = scenarioYaml(spec);
@@ -246,18 +246,18 @@ class MockApi implements KeelApi {
 
   reportUrl(id: string): string {
     const r = this.runsById.get(id);
-    const html = `<!doctype html><meta charset="utf-8"><title>Keel evidence report (mock)</title>
+    const html = `<!doctype html><meta charset="utf-8"><title>Trace evidence report (mock)</title>
 <body style="font:14px system-ui;margin:40px;max-width:760px;color:#1b2330">
 <p style="color:#8a5cf6;font-weight:600;letter-spacing:.08em">SIMULATED · MOCK MODE</p>
 <h1>Evidence report: ${r?.summary.scenario ?? id}</h1>
 <p>Run <code>${id}</code>, verdict <b>${r?.summary.passed === false ? 'FAIL' : r?.summary.passed ? 'PASS' : 'running'}</b>, ${r?.summary.violations ?? 0} violations.</p>
-<p>In mock mode the Studio has no host. With <code>keel serve</code> this opens the standalone HTML report rendered by <code>keel.report</code>.</p></body>`;
+<p>In mock mode the Studio has no host. With <code>trace serve</code> this opens the standalone HTML report rendered by <code>trace_qnx.report</code>.</p></body>`;
     return URL.createObjectURL(new Blob([html], { type: 'text/html' }));
   }
 
   traceUrl(id: string): string {
     // A mock .kev: header text only; real traces come from tracelogger on the target.
-    const blob = new Blob([`KEEL-MOCK-KEV run=${id}\nThis placeholder stands in for a tracelogger .kev in mock mode.\n`], { type: 'application/octet-stream' });
+    const blob = new Blob([`TRACE-MOCK-KEV run=${id}\nThis placeholder stands in for a tracelogger .kev in mock mode.\n`], { type: 'application/octet-stream' });
     return URL.createObjectURL(blob);
   }
 
@@ -413,6 +413,6 @@ ${reps.join('\n') || '  []'}
   return { yaml, notes };
 }
 
-export function createMockApi(): KeelApi {
+export function createMockApi(): TraceApi {
   return new MockApi();
 }

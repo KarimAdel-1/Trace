@@ -1,21 +1,22 @@
 <#
 .SYNOPSIS
-  Boot the Keel QNX 8.0 image in QEMU x86_64 and expose keel-agent on 127.0.0.1:7878.
+  Boot the Trace QNX 8.0 image in QEMU x86_64 and expose trace-agent on 127.0.0.1:7878.
 
 .DESCRIPTION
   Uses QEMU user-mode networking (no admin rights, no bridge): the guest is 10.0.2.15 and
   host port 7878 is forwarded to the agent. The serial console is this terminal (interactive
   ksh on the target), or a log file with -Headless.
 
-  Then, on the host:   keel doctor --target 127.0.0.1:7878
-                       keel run priority_inversion --target 127.0.0.1:7878
+  Then, on the host:   trace doctor --target 127.0.0.1:7878
+                       trace run priority_inversion --target 127.0.0.1:7878
 
   QEMU runs the guest in software emulation (TCG): timings are emulated, not hardware numbers.
   WHPX acceleration does not work with this image (QNX startup reports "LAPIC Timer not
   supported ... No system clock"), and -icount makes timing far worse, so neither is used.
 
 .PARAMETER Headless
-  Run in the background, writing the serial console to target\qemu\out\serial.log.
+  Run in the background (minimized window, high priority), writing the serial console to
+  target\qemu\out\serial.log.
 .PARAMETER Port
   Host port to forward to the agent (default 7878).
 .PARAMETER Cpus
@@ -36,7 +37,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $out  = Join-Path $here 'out'
-$ifs  = Join-Path $out 'keel-x86_64.ifs'
+$ifs  = Join-Path $out 'trace-x86_64.ifs'
 if (-not (Test-Path $ifs))  { throw "Boot image not found. Run target\qemu\build-image.ps1 first." }
 if (-not (Test-Path $Qemu)) { throw "QEMU not found at $Qemu. Install it (winget install SoftwareFreedomConservancy.QEMU) or pass -Qemu." }
 
@@ -52,11 +53,22 @@ if ($Headless) {
     $pidFile = Join-Path $out 'qemu.pid'
     Remove-Item $log, $pidFile -ErrorAction SilentlyContinue
     $qargs += @('-serial', "file:$log", '-pidfile', $pidFile)
-    $p = Start-Process -FilePath $Qemu -ArgumentList $qargs -WindowStyle Hidden -PassThru
+    $p = Start-Process -FilePath $Qemu -ArgumentList $qargs -WindowStyle Minimized -PassThru
+    $p.PriorityClass = 'High'
+    # Windows 11 coarsens the timers of a process without a visible window, which stalls the guest
+    # for 5-20 ms at a time and makes the timing scenarios fail at random. Opt QEMU out of that
+    # (PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION) and of CPU throttling (..._EXECUTION_SPEED).
+    Add-Type -Namespace TraceQemu -Name Power -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool SetProcessInformation(IntPtr process, int infoClass, uint[] info, int size);
+'@
+    if (-not [TraceQemu.Power]::SetProcessInformation($p.Handle, 4, [uint32[]](1, 5, 0), 12)) {
+        Write-Warning "Could not turn off timer throttling for QEMU; timings may be noisy."
+    }
     Write-Host "QEMU started (pid $($p.Id)); serial console -> $log; agent -> 127.0.0.1:$Port"
     Write-Host "Stop it with: Stop-Process -Id $($p.Id)"
 } else {
     $qargs += @('-serial', 'mon:stdio')
-    Write-Host "Booting Keel QNX 8.0 target. Agent -> 127.0.0.1:$Port. Quit QEMU with Ctrl-A then X."
+    Write-Host "Booting Trace QNX 8.0 target. Agent -> 127.0.0.1:$Port. Quit QEMU with Ctrl-A then X."
     & $Qemu @qargs
 }

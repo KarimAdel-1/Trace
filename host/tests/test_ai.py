@@ -1,4 +1,4 @@
-"""Tests for keel.ai. No network: the Anthropic client is always a fake."""
+"""Tests for trace_qnx.ai. No network: the OpenAI client is always a fake."""
 
 from __future__ import annotations
 
@@ -13,20 +13,22 @@ import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-import keel.ai as ai  # noqa: E402
-from keel.ai import _client  # noqa: E402
-from keel.ai.evidence import build_evidence_pack, validate_explanation  # noqa: E402
-from keel.ai.prompts import DISCLAIMER, EXPLAIN_INSTRUCTIONS  # noqa: E402
+import trace_qnx.ai as ai  # noqa: E402
+from trace_qnx.ai import _client  # noqa: E402
+from trace_qnx.ai.evidence import build_evidence_pack, validate_explanation  # noqa: E402
+from trace_qnx.ai.prompts import DISCLAIMER, EXPLAIN_INSTRUCTIONS  # noqa: E402
 
-SERVICE = "keel_demo/brake_ctrl"
+SERVICE = "trace_demo/brake_ctrl"
 
 
 # --------------------------------------------------------------------------- fakes
 
 
 class FakeStream:
-    def __init__(self, message: Any) -> None:
-        self._message = message
+    """A Responses API event stream: progress events, then one terminal event (or an error)."""
+
+    def __init__(self, response: Any) -> None:
+        self._response = response
 
     def __enter__(self) -> "FakeStream":
         return self
@@ -34,36 +36,43 @@ class FakeStream:
     def __exit__(self, *exc: Any) -> None:
         return None
 
-    def get_final_message(self) -> Any:
-        if isinstance(self._message, Exception):
-            raise self._message
-        return self._message
+    def __iter__(self) -> Any:
+        if isinstance(self._response, Exception):
+            raise self._response
+        yield SimpleNamespace(type="response.created")
+        if self._response is not None:
+            yield SimpleNamespace(type=f"response.{self._response.status}", response=self._response)
 
 
 class FakeClient:
-    """Mimics ``client.beta.messages.stream(**kw)``; replies with queued JSON answers."""
+    """Mimics ``client.responses.create(stream=True)``; replies with queued JSON answers."""
 
     def __init__(self, *answers: Any) -> None:
         self.answers = list(answers)
         self.calls: list[dict[str, Any]] = []
-        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
+        self.responses = SimpleNamespace(create=self._create)
 
-    def _stream(self, **kwargs: Any) -> FakeStream:
+    def _create(self, **kwargs: Any) -> FakeStream:
         self.calls.append(kwargs)
         answer = self.answers.pop(0)
-        if isinstance(answer, Exception) or hasattr(answer, "stop_reason"):
+        if answer is None or isinstance(answer, Exception) or hasattr(answer, "status"):
             return FakeStream(answer)
         return FakeStream(message(json.dumps(answer)))
 
 
-def message(text: str, stop_reason: str = "end_turn") -> SimpleNamespace:
+def message(text: str, status: str = "completed", reason: str | None = None,
+            refusal: str | None = None, error: Any = None) -> SimpleNamespace:
+    part = (SimpleNamespace(type="refusal", refusal=refusal) if refusal
+            else SimpleNamespace(type="output_text", text=text))
     return SimpleNamespace(
-        content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
-        stop_reason=stop_reason,
-        stop_details=None,
-        model="claude-opus-5-5",
-        usage=SimpleNamespace(input_tokens=1200, output_tokens=300, cache_read_input_tokens=900,
-                              cache_creation_input_tokens=0),
+        output=[SimpleNamespace(type="reasoning", summary=[]), SimpleNamespace(type="message", content=[part])],
+        status=status,
+        incomplete_details=SimpleNamespace(reason=reason) if reason else None,
+        error=error,
+        model="gpt-6.2-sol",
+        usage=SimpleNamespace(input_tokens=1200, output_tokens=300,
+                              input_tokens_details=SimpleNamespace(cached_tokens=900),
+                              output_tokens_details=SimpleNamespace(reasoning_tokens=120)),
     )
 
 
@@ -108,8 +117,8 @@ def priority_inversion_run() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     events.append(ev(prio_vio + 1, 5000, "run_end", reason="duration", stats={"msgs": 21, "violations": 2}))
     run = {
         "run_id": "r1", "scenario": "priority_inversion_under_load", "target": "sim", "simulated": True,
-        "scenario_yaml": "scenario: x\nlaunch:\n  - {component: fusion, path: /tmp/keel/fusion, args: ['-p', '10']}\n"
-                         "  - {component: cpu_hog, path: /tmp/keel/cpu_hog, priority: 30, observe: false}\n",
+        "scenario_yaml": "scenario: x\nlaunch:\n  - {component: fusion, path: /tmp/trace/fusion, args: ['-p', '10']}\n"
+                         "  - {component: cpu_hog, path: /tmp/trace/cpu_hog, priority: 30, observe: false}\n",
     }
     return run, events
 
@@ -130,7 +139,7 @@ CONTRACT = {
 
 def sent_pack(client: FakeClient, call: int = 0) -> dict[str, Any]:
     """The evidence pack JSON the fake client received in the user turn."""
-    text = client.calls[call]["messages"][0]["content"][0]["text"]
+    text = client.calls[call]["input"]
     assert text.startswith(EXPLAIN_INSTRUCTIONS)
     return json.loads(text[len(EXPLAIN_INSTRUCTIONS):])
 
@@ -226,24 +235,24 @@ def test_contract_resolved_from_workspace_object() -> None:
     assert pack["contract_excerpt"]["contract"] == "brake_ctrl"
 
 
-def test_contract_resolved_from_keel_workspace_env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_contract_resolved_from_trc_workspace_env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """The server calls explain_violation(run, events, seq) without a workspace; the excerpt is
-    still found through KEEL_WORKSPACE (or a workspace-looking cwd)."""
-    pytest.importorskip("keel.workspace")
+    still found through TRACE_WORKSPACE (or a workspace-looking cwd)."""
+    pytest.importorskip("trace_qnx.workspace")
     contracts = tmp_path / "contracts"
     contracts.mkdir()
     (contracts / "brake.yaml").write_text(
-        "contract: brake_ctrl\nversion: 1\nservice: keel_demo/brake_ctrl\n"
+        "contract: brake_ctrl\nversion: 1\nservice: trace_demo/brake_ctrl\n"
         "messages:\n  - id: BRAKE_CMD\n    type: 0x0101\n    size: 16\n    reply: BRAKE_ACK\n"
         "    reply_within_us: 2000\n    min_sender_priority: 15\n"
         "replies:\n  - id: BRAKE_ACK\n    size: 8\n",
         encoding="utf-8",
     )
-    from keel.workspace import Workspace
+    from trace_qnx.workspace import Workspace
 
     if not any(e.service == SERVICE for e in Workspace(tmp_path).contracts()):
         pytest.skip("contract fixture does not compile with the current contract compiler")
-    monkeypatch.setenv("KEEL_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("TRACE_WORKSPACE", str(tmp_path))
     run, events = priority_inversion_run()
     client = FakeClient({"summary": "s", "facts": [], "hypotheses": [], "next_steps": []})
     ai.explain_violation(run, events, violation_seq(events), client=client)
@@ -308,21 +317,20 @@ def test_explain_end_to_end_with_fake_client() -> None:
     out = ai.explain_violation(run, events, vseq, contract=CONTRACT, client=client)
 
     assert out["disclaimer"] == DISCLAIMER == "AI-generated hypothesis. Verify against the cited evidence."
-    assert out["model"] == "claude-opus-5-5"
+    assert out["model"] == "gpt-6.2-sol"
     assert out["hypotheses"][0]["confidence"] == "medium"
     assert out["hypotheses"][1]["confidence"] == "low" and out["hypotheses"][1]["uncited"] is True
     assert out["violation_seq"] == vseq and vseq in out["evidence_seqs"]
     assert out["simulated"] is True
-    assert out["usage"]["cache_read_input_tokens"] == 900
+    assert out["usage"]["cached_input_tokens"] == 900
 
     call = client.calls[0]
     assert call["model"] == ai.model_name()
-    assert call["thinking"] == {"type": "adaptive"}
-    assert call["output_config"]["format"]["type"] == "json_schema"
-    assert "tool_choice" not in call  # forced tool use is rejected on current Opus models
-    # Static system prompt is cached; nothing run-specific leaks into it.
-    assert call["system"][-1]["cache_control"] == {"type": "ephemeral"}
-    assert "r1" not in json.dumps(call["system"]) and "QNX Neutrino" in call["system"][0]["text"]
+    assert call["reasoning"] == {"effort": "high"}
+    assert call["text"]["format"]["type"] == "json_schema" and call["text"]["format"]["strict"] is True
+    assert call["store"] is False and call["stream"] is True
+    # The static instructions form the cacheable prefix; nothing run-specific leaks into them.
+    assert "r1" not in call["instructions"] and "QNX Neutrino" in call["instructions"]
     pack = sent_pack(client)
     assert pack["violation"]["seq"] == vseq
     assert pack["contract_excerpt"]["messages"][0]["min_sender_priority"] == 15
@@ -346,45 +354,65 @@ def test_explain_input_errors() -> None:
 def test_refusal_and_bad_output_map_to_ai_error() -> None:
     run, events = priority_inversion_run()
     vseq = violation_seq(events)
-    with pytest.raises(ai.AIError) as e:
-        ai.explain_violation(run, events, vseq, client=FakeClient(message("", stop_reason="refusal")))
-    assert e.value.status == 422 and e.value.code == "refused"
-    with pytest.raises(ai.AIError) as e:
-        ai.explain_violation(run, events, vseq, client=FakeClient(message("not json")))
-    assert e.value.code == "invalid_output"
-    with pytest.raises(ai.AIError) as e:
-        ai.explain_violation(run, events, vseq, client=FakeClient(TimeoutError()))
-    assert e.value.status == 504
+
+    def fail(answer: Any) -> ai.AIError:
+        with pytest.raises(ai.AIError) as e:
+            ai.explain_violation(run, events, vseq, client=FakeClient(answer))
+        return e.value
+
+    for declined in (message("", refusal="no"), message("", status="incomplete", reason="content_filter")):
+        err = fail(declined)
+        assert err.status == 422 and err.code == "refused"
+    cut = fail(message('{"summary": "half', status="incomplete", reason="max_output_tokens"))
+    assert cut.code == "invalid_output" and "max_output_tokens" in cut.message
+    assert fail(message("not json")).code == "invalid_output"
+    assert fail(message("[1, 2]")).code == "invalid_output"
+    broken = fail(message("", status="failed", error=SimpleNamespace(code="server_error", message="boom")))
+    assert broken.code == "upstream" and "boom" in broken.message
+    limited = fail(message("", status="failed", error=SimpleNamespace(code="rate_limit_exceeded", message="slow")))
+    assert limited.status == 429
+    assert "closed before" in fail(None).message  # stream ended with no terminal event
+    assert fail(TimeoutError()).status == 504
 
 
 def test_sdk_errors_are_translated() -> None:
-    anthropic = pytest.importorskip("anthropic")
-    import httpx2  # anthropic 1.x+ transport
+    openai = pytest.importorskip("openai")
+    import httpx2  # openai 3.x transport
 
     run, events = priority_inversion_run()
     vseq = violation_seq(events)
-    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
-    response = httpx2.Response(429, request=request, json={"error": {"message": "slow down"}})
-    err = anthropic.RateLimitError("slow down", response=response, body=None)
-    with pytest.raises(ai.AIError) as e:
-        ai.explain_violation(run, events, vseq, client=FakeClient(err))
-    assert e.value.status == 429 and e.value.code == "rate_limited"
-    with pytest.raises(ai.AIError) as e:
-        ai.explain_violation(run, events, vseq, client=FakeClient(anthropic.APITimeoutError(request=request)))
-    assert e.value.status == 504
+    request = httpx2.Request("POST", "https://api.openai.com/v1/responses")
+
+    def status_error(cls: Any, status: int, **body: Any) -> Any:
+        response = httpx2.Response(status, request=request, json={"error": body})
+        return cls("boom", response=response, body=body or None)
+
+    def fail(exc: Exception) -> ai.AIError:
+        with pytest.raises(ai.AIError) as e:
+            ai.explain_violation(run, events, vseq, client=FakeClient(exc))
+        return e.value
+
+    err = fail(status_error(openai.RateLimitError, 429, message="slow down"))
+    assert err.status == 429 and err.code == "rate_limited" and "try again" in err.message
+    assert "quota" in fail(status_error(openai.RateLimitError, 429, code="insufficient_quota")).message
+    assert "rejected the configured API key" in fail(status_error(openai.AuthenticationError, 401)).message
+    assert "TRACE_AI_MODEL" in fail(status_error(openai.NotFoundError, 404)).message
+    assert fail(openai.APITimeoutError(request=request)).status == 504
+    assert fail(httpx2.ReadTimeout("slow")).status == 504  # raised unwrapped while streaming
+    assert "Lost the connection" in fail(httpx2.ReadError("reset")).message
 
 
 # --------------------------------------------------------------------------- disabled behaviour
 
 
 def test_disabled_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert ai.is_enabled() is False
     run, events = priority_inversion_run()
     with pytest.raises(ai.AIError) as e:
         ai.explain_violation(run, events, violation_seq(events))
     assert e.value.status == 503 and e.value.code == "disabled"
-    assert "ANTHROPIC_API_KEY" in e.value.message
+    assert "OPENAI_API_KEY" in e.value.message
     with pytest.raises(ai.AIError) as e:
         ai.draft_contract("A brake service")
     assert e.value.status == 503
@@ -392,37 +420,26 @@ def test_disabled_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_enabled_needs_key_and_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-real-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-real-key")
     monkeypatch.setattr(_client, "sdk_available", lambda: False)
     assert ai.is_enabled() is False
-    assert "anthropic" in _client.disabled_reason()
+    assert "openai" in _client.disabled_reason()
     monkeypatch.setattr(_client, "sdk_available", lambda: True)
     assert ai.is_enabled() is True
 
 
 def test_model_name_and_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("KEEL_AI_MODEL", raising=False)
-    assert ai.model_name() == "claude-opus-5-5"
-    monkeypatch.setenv("KEEL_AI_MODEL", "claude-sonnet-5-5")
-    assert ai.model_name() == "claude-sonnet-5-5"
-    monkeypatch.setenv("KEEL_AI_EFFORT", "bogus")
+    monkeypatch.delenv("TRACE_AI_MODEL", raising=False)
+    assert ai.model_name() == "gpt-6.2-sol"
+    monkeypatch.setenv("TRACE_AI_MODEL", "gpt-6-luna")
+    assert ai.model_name() == "gpt-6-luna"
+    monkeypatch.setenv("TRACE_AI_EFFORT", "bogus")
     assert _client._effort() == "high"
-    monkeypatch.setenv("KEEL_AI_FALLBACKS", "0")
-    assert _client._fallbacks_enabled("claude-opus-5-5") is False
-
-
-def test_fallbacks_only_for_supporting_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRACE_AI_EFFORT", "low")
     run, events = priority_inversion_run()
-    answer = {"summary": "s", "facts": [], "hypotheses": [], "next_steps": []}
-    monkeypatch.delenv("KEEL_AI_FALLBACKS", raising=False)
-    monkeypatch.delenv("KEEL_AI_MODEL", raising=False)
-    client = FakeClient(answer)
+    client = FakeClient({"summary": "s", "facts": [], "hypotheses": [], "next_steps": []})
     ai.explain_violation(run, events, violation_seq(events), client=client)
-    assert client.calls[0]["fallbacks"] == "default" and client.calls[0]["betas"]
-    monkeypatch.setenv("KEEL_AI_MODEL", "claude-haiku-5-5")
-    client = FakeClient(answer)
-    ai.explain_violation(run, events, violation_seq(events), client=client)
-    assert "fallbacks" not in client.calls[0] and "betas" not in client.calls[0]
+    assert client.calls[0]["model"] == "gpt-6-luna" and client.calls[0]["reasoning"] == {"effort": "low"}
 
 
 # --------------------------------------------------------------------------- draft_contract
@@ -430,7 +447,7 @@ def test_fallbacks_only_for_supporting_models(monkeypatch: pytest.MonkeyPatch) -
 
 @dataclass
 class FakeCompile:
-    """Stands in for keel.contracts.compile_yaml: fails while the YAML contains 'BAD'."""
+    """Stands in for trace_qnx.contracts.compile_yaml: fails while the YAML contains 'BAD'."""
 
     seen: list[str] = field(default_factory=list)
 
@@ -444,7 +461,7 @@ class FakeCompile:
         return SimpleNamespace(ok=True, kct="kct 1\n", model={"id": "brake_ctrl"}, diagnostics=[warn])
 
 
-GOOD_YAML = "contract: brake_ctrl\nversion: 1\nservice: keel_demo/brake_ctrl\nmessages: []\n"
+GOOD_YAML = "contract: brake_ctrl\nversion: 1\nservice: trace_demo/brake_ctrl\nmessages: []\n"
 
 
 def test_draft_compiles_first_time() -> None:
@@ -456,10 +473,10 @@ def test_draft_compiles_first_time() -> None:
     assert out["yaml"] == GOOD_YAML  # code fences stripped
     assert out["notes"] == ["Assumed packed layout."]
     assert out["diagnostics"][0]["level"] == "warning"
-    assert out["contract"] == {"id": "brake_ctrl"} and out["model"] == "claude-opus-5-5"
-    text = client.calls[0]["messages"][0]["content"][0]["text"]
+    assert out["contract"] == {"id": "brake_ctrl"} and out["model"] == "gpt-6.2-sol"
+    text = client.calls[0]["input"]
     assert "<requirements>" in text and "<c_header>" in text
-    assert "Keel contract YAML format" in client.calls[0]["system"][-1]["text"]
+    assert "Trace contract YAML format" in client.calls[0]["instructions"]
 
 
 def test_draft_repair_loop_feeds_diagnostics_back() -> None:
@@ -467,11 +484,11 @@ def test_draft_repair_loop_feeds_diagnostics_back() -> None:
     client = FakeClient({"yaml": "BAD 1", "notes": []}, {"yaml": GOOD_YAML, "notes": ["Fixed field x size."]})
     out = ai.draft_contract("reqs", client=client, compile_fn=compiler)
     assert out["ok"] is True and out["attempts"] == 2 and len(client.calls) == 2
-    repair = client.calls[1]["messages"][0]["content"][0]["text"]
+    repair = client.calls[1]["input"]
     assert "line 7: field 'x' extends past message size" in repair
     assert "<previous_yaml>\nBAD 1" in repair and "<requirements>\nreqs" in repair
     # The cached system prefix is identical across rounds.
-    assert client.calls[0]["system"] == client.calls[1]["system"]
+    assert client.calls[0]["instructions"] == client.calls[1]["instructions"]
 
 
 def test_draft_gives_up_after_two_repairs() -> None:
@@ -507,9 +524,9 @@ def test_draft_input_validation() -> None:
 
 
 def test_draft_with_real_compiler_if_available() -> None:
-    contracts = pytest.importorskip("keel.contracts")
+    contracts = pytest.importorskip("trace_qnx.contracts")
     yaml_text = (
-        "contract: brake_ctrl\nversion: 1\nservice: keel_demo/brake_ctrl\ndescription: d\n"
+        "contract: brake_ctrl\nversion: 1\nservice: trace_demo/brake_ctrl\ndescription: d\n"
         "messages:\n  - id: BRAKE_INIT\n    type: 0x2000\n    size: 4\n    reply: BRAKE_ACK\n    reply_within_us: 5000\n"
         "    fields:\n      - {name: version, offset: 2, type: u16, eq: 1}\n"
         "replies:\n  - id: BRAKE_ACK\n    type: 0x2081\n    size: 8\n    fields:\n"
@@ -518,4 +535,4 @@ def test_draft_with_real_compiler_if_available() -> None:
     assert hasattr(contracts, "compile_yaml")
     out = ai.draft_contract("reqs", client=FakeClient({"yaml": yaml_text, "notes": []}))
     assert out["ok"] is True, out["diagnostics"]
-    assert out["contract"]["service"] == "keel_demo/brake_ctrl"
+    assert out["contract"]["service"] == "trace_demo/brake_ctrl"

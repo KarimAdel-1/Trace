@@ -1,5 +1,5 @@
 /*
- * agent.h - internal interfaces of keel-agent (QNX target side).
+ * agent.h - internal interfaces of trace-agent (QNX target side).
  *
  * Module map
  *   main.c      start-up, configuration, signal handling, process-wide resources
@@ -8,7 +8,7 @@
  *   jsonw.c     tiny JSON object writer for agent-side events and acks
  *   kst.c       KST v1 scenario parser
  *   kidx.c      lightweight index over KCT text (types, fields, pulses) for faults/stats
- *   registry.c  "keel/agent" channel: shim registration, ring attachment
+ *   registry.c  "trace/agent" channel: shim registration, ring attachment
  *   run.c       run lifecycle, ring drain thread, checker feeding, event emission
  *   spawn.c     posix_spawn of components, output capture, reaping
  *   stub.c      stub servers for services the scenario says to stand in for
@@ -17,8 +17,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#ifndef KEEL_AGENT_H
-#define KEEL_AGENT_H
+#ifndef TRC_AGENT_H
+#define TRC_AGENT_H
 
 #include <limits.h>
 #include <pthread.h>
@@ -26,12 +26,12 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#include "keel_engine.h"
-#include "keel_ring.h"
+#include "trc_engine.h"
+#include "trc_ring.h"
 
-#define KEEL_AGENT_VERSION     "0.1.0"
-#define KEEL_AGENT_PORT        7878
-#define KEEL_PROTOCOL          "keel/1"
+#define TRC_AGENT_VERSION     "0.1.0"
+#define TRC_AGENT_PORT        7878
+#define TRC_PROTOCOL          "trace/1"
 
 #ifndef PATH_MAX
 #define PATH_MAX 1024
@@ -75,18 +75,18 @@ uint64_t outq_dropped(void);
 
 /* ------------------------------------------------------------------ kidx.c */
 
-typedef struct { char name[KEEL_SERVICE_MAX]; char contract[KEEL_NAME_MAX]; } kidx_service_t;
+typedef struct { char name[TRC_SERVICE_MAX]; char contract[TRC_NAME_MAX]; } kidx_service_t;
 typedef struct {
     int      svc;
-    char     id[KEEL_NAME_MAX];
+    char     id[TRC_NAME_MAX];
     uint16_t type;
     int      is_reply;
     int      has_reply;
-    char     reply[KEEL_NAME_MAX];
+    char     reply[TRC_NAME_MAX];
     uint32_t size_min, size_max;
 } kidx_msg_t;
-typedef struct { int svc; char msg[KEEL_NAME_MAX]; char name[KEEL_NAME_MAX]; int ftype; uint32_t offset; } kidx_field_t;
-typedef struct { int svc; char id[KEEL_NAME_MAX]; int code; } kidx_pulse_t;
+typedef struct { int svc; char msg[TRC_NAME_MAX]; char name[TRC_NAME_MAX]; int ftype; uint32_t offset; } kidx_field_t;
+typedef struct { int svc; char id[TRC_NAME_MAX]; int code; } kidx_pulse_t;
 
 typedef struct {
     kidx_service_t *svcs;   size_t nsvcs;
@@ -109,7 +109,7 @@ size_t kidx_reply_capacity(const kct_index *ix, const char *service, uint16_t ty
 #define KST_MAX_LAUNCH   16
 #define KST_MAX_ARGS     16
 #define KST_MAX_STUBS    8
-#define KST_MAX_FAULTS   KEEL_FAULTS_MAX
+#define KST_MAX_FAULTS   TRC_FAULTS_MAX
 #define KST_MAX_MARKS    64
 #define KST_MAX_SENDS    100000
 #define KST_ARG_MAX      256
@@ -117,7 +117,7 @@ size_t kidx_reply_capacity(const kct_index *ix, const char *service, uint16_t ty
 #define KST_SEND_MAX     4096       /* bytes in one replayed message */
 
 typedef struct {
-    char comp[KEEL_NAME_MAX];
+    char comp[TRC_NAME_MAX];
     int  priority;                  /* -1 = inherit the agent's */
     int  observe;
     char path[PATH_MAX];
@@ -127,13 +127,13 @@ typedef struct {
 
 typedef struct {
     uint32_t at_ms;
-    int      kind;                  /* KEEL_FAULT_* */
-    char     service[KEEL_SERVICE_MAX];
-    char     msg_id[KEEL_NAME_MAX]; /* "*" = any */
+    int      kind;                  /* TRC_FAULT_* */
+    char     service[TRC_SERVICE_MAX];
+    char     msg_id[TRC_NAME_MAX]; /* "*" = any */
     int      has_value;
     double   value;
     uint32_t count;                 /* 0 = all */
-    char     field[KEEL_NAME_MAX];
+    char     field[TRC_NAME_MAX];
 } kst_fault;
 
 typedef struct { uint32_t at_ms; char label[KST_LABEL_MAX]; } kst_mark;
@@ -141,7 +141,7 @@ typedef struct { uint32_t at_ms; char label[KST_LABEL_MAX]; } kst_mark;
 typedef struct {
     uint64_t       at_us;
     size_t         order;           /* position in the file (stable sort key) */
-    char           service[KEEL_SERVICE_MAX];
+    char           service[TRC_SERVICE_MAX];
     size_t         len;
     unsigned char *payload;
 } kst_send;
@@ -151,7 +151,7 @@ typedef struct {
     uint32_t   duration_ms;
     int        trace;
     kst_launch launch[KST_MAX_LAUNCH]; size_t nlaunch;
-    char       stubs[KST_MAX_STUBS][KEEL_SERVICE_MAX]; size_t nstubs;
+    char       stubs[KST_MAX_STUBS][TRC_SERVICE_MAX]; size_t nstubs;
     kst_fault  faults[KST_MAX_FAULTS]; size_t nfaults;
     kst_mark   marks[KST_MAX_MARKS];   size_t nmarks;
     kst_send  *sends;                  size_t nsends;
@@ -180,13 +180,13 @@ typedef struct {
     uint64_t start_ns;
 
     /* process-wide resources */
-    keel_fault_table *faults;
+    trc_fault_table *faults;
 
     /* loaded configuration; changed only by the control thread, never during a run */
     pthread_mutex_t lock;
     char           *kct_text;
     size_t          kct_len;
-    keel_contracts *contracts;
+    trc_contracts *contracts;
     kct_index       kidx;
     kst_scenario   *scenario;
 } agent_t;
@@ -218,14 +218,14 @@ int  run_is_current(const char *run_id);   /* active run with this id */
 /* JSON object describing agent state for STATUS (caller frees). */
 char *run_status_json(void);
 
-/* Called by registry.c for a KEEL_MSG_REGISTER message. Returns 0 or an errno value. */
-int  run_register(const keel_reg_msg *msg);
+/* Called by registry.c for a TRC_MSG_REGISTER message. Returns 0 or an errno value. */
+int  run_register(const trc_reg_msg *msg);
 
 /* Used by spawn.c / stub.c / replay.c (all lock internally). */
 void run_log(run_t *r, const char *level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 void run_component_event(run_t *r, const char *comp, pid_t pid, const char *state,
                          int priority, int has_exit, int exit_status, int signo);
-keel_ring *run_internal_ring(run_t *r);
+trc_ring *run_internal_ring(run_t *r);
 uint64_t   run_next_corr(void);         /* corr for internal-ring producers (stubs, replay) */
 uint64_t   run_t0(const run_t *r);
 const char *run_id_of(const run_t *r);
@@ -233,13 +233,13 @@ volatile int *run_stop_flag(run_t *r);
 
 /* ------------------------------------------------------------------ registry.c */
 
-int registry_start(void);           /* name_attach KEEL_AGENT_SERVICE + thread */
+int registry_start(void);           /* name_attach TRC_AGENT_SERVICE + thread */
 void registry_stop(void);
 
 /* ------------------------------------------------------------------ spawn.c */
 
 typedef struct {
-    char   comp[KEEL_NAME_MAX];
+    char   comp[TRC_NAME_MAX];
     pid_t  pid;
     int    priority;
     int    observe;
@@ -255,7 +255,7 @@ void spawn_output_stop(void);
 
 /* ------------------------------------------------------------------ stub.c */
 
-int  stub_start(run_t *r, const keel_contracts *c, const char *service, char *err, size_t errlen);
+int  stub_start(run_t *r, const trc_contracts *c, const char *service, char *err, size_t errlen);
 void stub_stop_all(void);              /* stops threads; names stay known until stub_reset */
 void stub_reset(void);
 int  stub_is_stubbed(const char *service);
@@ -267,10 +267,10 @@ void replay_stop(void);
 
 /* ------------------------------------------------------------------ trace.c */
 
-#define KEEL_TRACE_CODE_RUN        (_NTO_TRACE_USERFIRST + 900)
-#define KEEL_TRACE_CODE_MARK       (_NTO_TRACE_USERFIRST + 901)
-#define KEEL_TRACE_CODE_FAULT      (_NTO_TRACE_USERFIRST + 902)
-#define KEEL_TRACE_CODE_VIOLATION  (_NTO_TRACE_USERFIRST + 903)
+#define TRC_TRACE_CODE_RUN        (_NTO_TRACE_USERFIRST + 900)
+#define TRC_TRACE_CODE_MARK       (_NTO_TRACE_USERFIRST + 901)
+#define TRC_TRACE_CODE_FAULT      (_NTO_TRACE_USERFIRST + 902)
+#define TRC_TRACE_CODE_VIOLATION  (_NTO_TRACE_USERFIRST + 903)
 
 int  trace_start(const char *run_id, uint32_t duration_ms, char *path, size_t pathlen,
                  char *err, size_t errlen);
@@ -283,10 +283,10 @@ int  trace_path_for(const char *run_id, char *path, size_t pathlen);
 int  agent_valid_run_id(const char *s);
 /* KCT/KST lexing (kst.c): split one line in place on spaces/tabs, dropping a '#'
  * comment. Returns the number of tokens (at most max). */
-int  keel_tokenize(char *line, char **tok, int max);
+int  trc_tokenize(char *line, char **tok, int max);
 /* Parse a KCT/KST number: decimal, 0x hex, or floating point. Returns 0 on success. */
-int  keel_parse_number(const char *s, double *out);
-int  keel_parse_u64(const char *s, uint64_t *out);
+int  trc_parse_number(const char *s, double *out);
+int  trc_parse_u64(const char *s, uint64_t *out);
 void agent_strlcpy(char *dst, const char *src, size_t cap);   /* engine has its own, internal */
 
-#endif /* KEEL_AGENT_H */
+#endif /* TRC_AGENT_H */

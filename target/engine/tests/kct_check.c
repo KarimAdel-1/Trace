@@ -8,8 +8,8 @@
  * them. Exit status: 0 valid, 1 rejected (the engine's "line N: reason" on stderr),
  * 2 usage or I/O error.
  *
- * The host team uses it to prove that what keel's Python compiler emits is accepted by
- * the exact code that runs inside keel-agent on the QNX target.
+ * The host team uses it to prove that what trace's Python compiler emits is accepted by
+ * the exact code that runs inside trace-agent on the QNX target.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,8 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "keel_engine.h"
-#include "keel_internal.h"   /* -v walks the parsed model; tool lives in-tree */
+#include "trc_engine.h"
+#include "trc_internal.h"   /* -v walks the parsed model; tool lives in-tree */
 
 static char *read_all(FILE *f, size_t *len)
 {
@@ -136,7 +136,7 @@ int main(int argc, char **argv)
     FILE *f;
     char *text, err[512];
     size_t len = 0, n;
-    keel_contracts *c = NULL;
+    trc_contracts *c = NULL;
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-v") == 0) {
@@ -165,21 +165,21 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    rc = keel_contracts_parse(text, len, &c, err, sizeof err);
+    rc = trc_contracts_parse(text, len, &c, err, sizeof err);
     free(text);
     if (rc != 0) {
         fprintf(stderr, "%s: %s\n", path, err);
         return 1;
     }
-    n = keel_contracts_service_count(c);
+    n = trc_contracts_service_count(c);
     for (i = 0; (size_t)i < n; i++) {
-        printf("%s  contract %s\n", keel_contracts_service_name(c, (size_t)i),
-               keel_contracts_contract_id(c, (size_t)i));
+        printf("%s  contract %s\n", trc_contracts_service_name(c, (size_t)i),
+               trc_contracts_contract_id(c, (size_t)i));
         if (verbose)
             print_service(c->svc[i]);
     }
-    printf("OK: %lu service%s (libkeel-engine %s)\n", (unsigned long)n, n == 1 ? "" : "s",
-           KEEL_ENGINE_VERSION);
-    keel_contracts_free(c);
+    printf("OK: %lu service%s (libtrace-engine %s)\n", (unsigned long)n, n == 1 ? "" : "s",
+           TRC_ENGINE_VERSION);
+    trc_contracts_free(c);
     return 0;
 }

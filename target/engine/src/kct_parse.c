@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "keel_internal.h"
+#include "trc_internal.h"
 
 #define KCT_LINE_MAX    4096
 #define KCT_MAX_TOKENS  32
@@ -30,7 +30,7 @@ typedef struct {
     char       *err;
     size_t      errlen;
     char        msg[320];
-    keel_contracts *c;
+    trc_contracts *c;
     kservice   *cur;
     int         have_header;
 } kparser;
@@ -124,7 +124,7 @@ static void free_service(kservice *s)
     free(s);
 }
 
-void keel_contracts_free(keel_contracts *c)
+void trc_contracts_free(trc_contracts *c)
 {
     size_t i;
     if (c == NULL)
@@ -357,8 +357,8 @@ static int d_service(kparser *p)
     s = (kservice *)calloc(1, sizeof *s);
     if (s == NULL)
         FAIL(p, "out of memory");
-    keel_strlcpy(s->name, name, sizeof s->name);
-    keel_strlcpy(s->contract_id, cid, sizeof s->contract_id);
+    trc_strlcpy(s->name, name, sizeof s->name);
+    trc_strlcpy(s->contract_id, cid, sizeof s->contract_id);
     s->line = p->line;
     s->initial = -1;
     p->cur = s;
@@ -387,7 +387,7 @@ static int d_msg(kparser *p, int is_reply)
 
     m = &s->msgs[s->nmsgs];
     memset(m, 0, sizeof *m);
-    keel_strlcpy(m->id, p->tok[1], sizeof m->id);
+    trc_strlcpy(m->id, p->tok[1], sizeof m->id);
     m->is_reply = is_reply;
     m->reply = -1;
     m->min_prio = -1;
@@ -426,7 +426,7 @@ static int d_msg(kparser *p, int is_reply)
                 FAIL(p, "msg %s: duplicate 'reply'", m->id);
             if (check_id(p, "reply id", p->tok[i + 1]) != 0)
                 return -1;
-            keel_strlcpy(m->reply_name, p->tok[i + 1], sizeof m->reply_name);
+            trc_strlcpy(m->reply_name, p->tok[i + 1], sizeof m->reply_name);
         } else if (strcmp(key, "within_us") == 0) {
             if (have_within)
                 FAIL(p, "msg %s: duplicate 'within_us'", m->id);
@@ -526,7 +526,7 @@ static int d_field(kparser *p)
         return -1;
 
     memset(&f, 0, sizeof f);
-    keel_strlcpy(f.name, p->tok[2], sizeof f.name);
+    trc_strlcpy(f.name, p->tok[2], sizeof f.name);
     f.type = (kft)ft;
     f.offset = (uint32_t)off;
     w = kft_width(f.type);
@@ -661,7 +661,7 @@ static int d_stub(kparser *p)
         if (check_name(p, "request field", val + 5) != 0)
             return -1;
         st.is_copy = 1;
-        keel_strlcpy(st.src, val + 5, sizeof st.src);
+        trc_strlcpy(st.src, val + 5, sizeof st.src);
     } else {
         const kfield *f = &m->fields[fi];
         if (tok_value(p, val, &st.value, "stub value") != 0)
@@ -707,7 +707,7 @@ static int d_pulse(kparser *p)
 
     pu = &s->pulses[s->npulses];
     memset(pu, 0, sizeof *pu);
-    keel_strlcpy(pu->id, p->tok[1], sizeof pu->id);
+    trc_strlcpy(pu->id, p->tok[1], sizeof pu->id);
     pu->code = (int)code;
 
     for (i = 4; i < p->ntok; i += 2) {
@@ -751,7 +751,7 @@ static int add_state(kparser *p, const char *name)
         return -1;
     if (s->nstates >= KCT_MAX_STATES)
         FAIL(p, "too many protocol states in service %s (limit %d)", s->name, KCT_MAX_STATES);
-    keel_strlcpy(s->states[s->nstates], name, KEEL_NAME_MAX);
+    trc_strlcpy(s->states[s->nstates], name, TRC_NAME_MAX);
     return (int)s->nstates++;
 }
 
@@ -797,7 +797,7 @@ static int d_trans(kparser *p)
     t->to = to;
     t->msg = -1;
     t->line = p->line;
-    keel_strlcpy(t->msg_name, p->tok[2], sizeof t->msg_name);
+    trc_strlcpy(t->msg_name, p->tok[2], sizeof t->msg_name);
     return 0;
 }
 
@@ -913,7 +913,7 @@ static int dispatch(kparser *p)
 
 /* ---------------------------------------------------------------- public API */
 
-int keel_contracts_parse(const char *text, size_t len, keel_contracts **out,
+int trc_contracts_parse(const char *text, size_t len, trc_contracts **out,
                          char *err, size_t errlen)
 {
     kparser *p;
@@ -944,7 +944,7 @@ int keel_contracts_parse(const char *text, size_t len, keel_contracts **out,
         p->pos = 3;
     p->err = err;
     p->errlen = errlen;
-    p->c = (keel_contracts *)calloc(1, sizeof *p->c);
+    p->c = (trc_contracts *)calloc(1, sizeof *p->c);
     if (p->c == NULL) {
         snprintf(p->msg, sizeof p->msg, "out of memory");
         set_error_at(p, 0);
@@ -977,7 +977,7 @@ int keel_contracts_parse(const char *text, size_t len, keel_contracts **out,
 
     if (rc != 0) {
         free_service(p->cur);
-        keel_contracts_free(p->c);
+        trc_contracts_free(p->c);
     } else {
         *out = p->c;
     }
@@ -985,22 +985,22 @@ int keel_contracts_parse(const char *text, size_t len, keel_contracts **out,
     return rc;
 }
 
-size_t keel_contracts_service_count(const keel_contracts *c)
+size_t trc_contracts_service_count(const trc_contracts *c)
 {
     return c ? c->nsvc : 0;
 }
 
-const char *keel_contracts_service_name(const keel_contracts *c, size_t i)
+const char *trc_contracts_service_name(const trc_contracts *c, size_t i)
 {
     return (c && i < c->nsvc) ? c->svc[i]->name : NULL;
 }
 
-const char *keel_contracts_contract_id(const keel_contracts *c, size_t i)
+const char *trc_contracts_contract_id(const trc_contracts *c, size_t i)
 {
     return (c && i < c->nsvc) ? c->svc[i]->contract_id : NULL;
 }
 
-int keel_contracts_find_service(const keel_contracts *c, const char *service)
+int trc_contracts_find_service(const trc_contracts *c, const char *service)
 {
     size_t i;
     if (c == NULL || service == NULL)

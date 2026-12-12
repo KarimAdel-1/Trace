@@ -1,5 +1,5 @@
 #!/bin/sh
-# host_test.sh - build and run the libkeel-engine unit tests on a POSIX host.
+# host_test.sh - build and run the libtrace-engine unit tests on a POSIX host.
 #
 # Same steps as host_test.ps1: strict build + tests, UBSan build + tests, kct-check smoke
 # test, fuzz harness (tests/fuzz). Uses $CC if set, else `zig cc`, else cc.
@@ -9,7 +9,7 @@
 set -eu
 
 ENGINE=$(cd "$(dirname "$0")" && pwd)
-OUT_DIR=${OUT_DIR:-${TMPDIR:-/tmp}/keel_engine_tests}
+OUT_DIR=${OUT_DIR:-${TMPDIR:-/tmp}/trc_engine_tests}
 mkdir -p "$OUT_DIR"
 
 if [ -n "${CC:-}" ]; then

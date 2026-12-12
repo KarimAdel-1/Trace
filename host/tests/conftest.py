@@ -1,8 +1,9 @@
-"""Shared fixtures: import path, example workspace, synthetic evidence and a fake keel-agent."""
+"""Shared fixtures: import path, example workspace, synthetic evidence and a fake trace-agent."""
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import struct
@@ -21,6 +22,10 @@ PROTOCOL_MD = PROJECT_DIR / "docs" / "PROTOCOL.md"
 if str(HOST_DIR) not in sys.path:
     sys.path.insert(0, str(HOST_DIR))
 
+# A developer's .env or exported key must never turn a test into a real, billed API call.
+os.environ["TRACE_ENV_FILE"] = ""
+os.environ.pop("OPENAI_API_KEY", None)
+
 
 # ---------------------------------------------------------------------------- workspace
 
@@ -28,8 +33,8 @@ if str(HOST_DIR) not in sys.path:
 def example_ws(tmp_path):
     """A private copy of examples/brake-by-wire as a workspace."""
     root = tmp_path / "ws"
-    shutil.copytree(EXAMPLES_DIR, root, ignore=shutil.ignore_patterns(".keel", "regressions"))
-    from keel.workspace import Workspace
+    shutil.copytree(EXAMPLES_DIR, root, ignore=shutil.ignore_patterns(".trace", "regressions"))
+    from trace_qnx.workspace import Workspace
     return Workspace(root)
 
 
@@ -69,7 +74,7 @@ def make_events(run_id: str = "test-run-0001", *, slow_seq: int | None = 3, n: i
         events.append(ev)
         return ev
 
-    target = {"agent": "keel-agent", "version": "0.1.0", "os": "QNX", "release": "8.0.0",
+    target = {"agent": "trace-agent", "version": "0.1.0", "os": "QNX", "release": "8.0.0",
               "arch": "x86_64", "hostname": "qnx-test"}
     add("run_start", 0, scenario="priority_inversion", target=target, contracts=["radar_fusion", "brake_ctrl"])
     add("component", 1_000_000, comp="brake_ctrl", pid=4101, state="spawned", priority=20)
@@ -80,34 +85,34 @@ def make_events(run_id: str = "test-run-0001", *, slow_seq: int | None = 3, n: i
     for i in range(1, n + 1):
         t = i * 20_000_000
         corr += 1
-        radar = add("msg", t, service="keel_demo/fusion", msg_id="RADAR_FRAME", type=0x1001, size=16,
+        radar = add("msg", t, service="trace_demo/fusion", msg_id="RADAR_FRAME", type=0x1001, size=16,
                     src={"comp": "radar", "pid": 4103, "tid": 1, "prio": 10}, dst={"comp": "fusion", "pid": 4102},
                     payload_hex=radar_payload(i, 40.0 - i, 12.5), decoded={"seq": i, "range_m": 40.0 - i,
                                                                            "closing_mps": 12.5}, corr=corr)
         # replies travel server -> client: src is the replying server, dst the client (as the engine)
-        add("reply", t + 300_000, service="keel_demo/fusion", msg_id="RADAR_ACK", type=0x1081, size=8, corr=corr,
+        add("reply", t + 300_000, service="trace_demo/fusion", msg_id="RADAR_ACK", type=0x1081, size=8, corr=corr,
             latency_ns=300_000, status=0, payload_hex=struct.pack("<HHI", 0x1081, 0, i).hex(),
             decoded={"status": 0, "seq": i}, src=_server(radar["dst"]), dst=_client(radar["src"]))
         corr += 1
         latency = 7_200_000 if i == slow_seq else 1_100_000 + i * 10_000
-        req = add("msg", t + 1_000_000, service="keel_demo/brake_ctrl", msg_id="BRAKE_REQ", type=0x2001, size=16,
+        req = add("msg", t + 1_000_000, service="trace_demo/brake_ctrl", msg_id="BRAKE_REQ", type=0x2001, size=16,
                   src={"comp": "fusion", "pid": 4102, "tid": 2, "prio": 10},
                   dst={"comp": "brake_ctrl", "pid": 4101}, payload_hex=brake_req_payload(i, 3.5),
                   decoded={"seq": i, "decel_mps2": 3.5, "deadline_us": 5000}, corr=corr)
         if i == 1:
-            add("violation", t + 1_000_100, rule="prio.min", severity="error", service="keel_demo/brake_ctrl",
+            add("violation", t + 1_000_100, rule="prio.min", severity="error", service="trace_demo/brake_ctrl",
                 msg_id="BRAKE_REQ", expected=">= 15", observed="10",
                 message="BRAKE_REQ sent at priority 10, contract requires at least 15", evidence=[req["seq"]])
-        rep = add("reply", t + 1_000_000 + latency, service="keel_demo/brake_ctrl", msg_id="BRAKE_ACK", type=0x2081,
+        rep = add("reply", t + 1_000_000 + latency, service="trace_demo/brake_ctrl", msg_id="BRAKE_ACK", type=0x2081,
                   size=8, corr=corr, latency_ns=latency, status=0, payload_hex=brake_ack_payload(i),
                   decoded={"status": 0, "seq": i}, src=_server(req["dst"]), dst=_client(req["src"]))
         if i == slow_seq:
             add("violation", rep["t_ns"], rule="timing.reply_within", severity="error",
-                service="keel_demo/brake_ctrl", msg_id="BRAKE_REQ", expected="<= 5000 us",
+                service="trace_demo/brake_ctrl", msg_id="BRAKE_REQ", expected="<= 5000 us",
                 observed=f"{latency // 1000} us",
                 message=f"BRAKE_ACK arrived {latency / 1e6:.1f} ms after BRAKE_REQ; deadline is 5 ms",
                 evidence=[req["seq"], rep["seq"]])
-    add("pulse", 130_000_000, service="keel_demo/fusion", pulse_id="SENSOR_TICK", code=1, value=13,
+    add("pulse", 130_000_000, service="trace_demo/fusion", pulse_id="SENSOR_TICK", code=1, value=13,
         src={"comp": "radar", "pid": 4103, "tid": 1, "prio": 10}, interval_ns=10_100_000)
     n_viol = sum(1 for e in events if e["kind"] == "violation")
     add("run_end", 200_000_000, reason=end_reason,
@@ -124,7 +129,7 @@ def events():
 # ---------------------------------------------------------------------------- fake agent
 
 class FakeAgent:
-    """A scripted keel-agent on 127.0.0.1 speaking PROTOCOL.md section 4.
+    """A scripted trace-agent on 127.0.0.1 speaking PROTOCOL.md section 4.
 
     It deliberately writes in small, odd-sized chunks so the client's line reassembly is
     exercised, emits ``run_start`` *before* the RUN ack, and sends the FETCH_TRACE ack *after*
@@ -135,7 +140,7 @@ class FakeAgent:
                  trace: bytes = b"KEV\x00fake-trace", reject: dict[str, str] | None = None,
                  hold_open: bool = False, trace_ack_first: bool = False) -> None:
         self.events = events if events is not None else make_events()
-        self.trace_ack_first = trace_ack_first   # real keel-agent order: ack, trace_blob, bytes
+        self.trace_ack_first = trace_ack_first   # real trace-agent order: ack, trace_blob, bytes
         self.chunk = chunk
         self.event_delay = event_delay
         self.trace = trace
@@ -238,7 +243,7 @@ class FakeAgent:
                 cmd, _, arg = text.partition(" ")
                 self.commands.append(cmd)
                 if cmd == "HELLO":
-                    self._ack(conn, lock, "HELLO", info={"agent": "keel-agent", "version": "0.1.0", "os": "QNX",
+                    self._ack(conn, lock, "HELLO", info={"agent": "trace-agent", "version": "0.1.0", "os": "QNX",
                                                          "release": "8.0.0", "arch": "x86_64",
                                                          "hostname": "fake"})
                 elif cmd in ("LOAD", "SCENARIO"):

@@ -1,6 +1,6 @@
 """Differential test: the simulator's KCT parser against the real C engine's.
 
-``keel.sim.kct.parse_kct`` is a port of ``target/engine/src/kct_parse.c``.  Seeded random
+``trace_qnx.sim.kct.parse_kct`` is a port of ``target/engine/src/kct_parse.c``.  Seeded random
 mutations of valid bundles (token insertions, deletions and substitutions from a KCT dictionary,
 line duplication, deletion and swaps, CRLF / CR-CR-LF endings, tabs, trailing comments, a BOM,
 NUL and control bytes, very long lines and tokens, 33-token lines, out-of-range and odd numbers)
@@ -17,7 +17,7 @@ import subprocess
 
 import pytest
 
-from keel.sim.kct import KctError, parse_kct
+from trace_qnx.sim.kct import KctError, parse_kct
 from test_sim_engine_parity import (EDGE_KCT, ENGINE, FUZZ_BUNDLES, _StreamGen, _assert_same, _run_c,
                                     _run_py, _zig, driver)  # noqa: F401  (driver is a fixture)
 
@@ -25,7 +25,7 @@ ORACLE_C = r"""
 /* Reads length-prefixed KCT texts; prints OK or ERR <hex of the error text> for each. */
 #include <stdio.h>
 #include <stdlib.h>
-#include "keel_engine.h"
+#include "trc_engine.h"
 
 int main(int argc, char **argv)
 {
@@ -36,11 +36,11 @@ int main(int argc, char **argv)
     if (argc != 2 || (f = fopen(argv[1], "rb")) == NULL)
         return 2;
     while (fgets(hdr, sizeof hdr, f) != NULL && sscanf(hdr, "%lu", &n) == 1) {
-        keel_contracts *c = NULL;
+        trc_contracts *c = NULL;
         size_t got = fread(buf, 1, n, f), i;
-        if (keel_contracts_parse(buf, got, &c, err, sizeof err) == 0) {
+        if (trc_contracts_parse(buf, got, &c, err, sizeof err) == 0) {
             printf("OK\n");
-            keel_contracts_free(c);
+            trc_contracts_free(c);
         } else {
             printf("ERR ");
             for (i = 0; err[i] != '\0'; i++)
@@ -120,7 +120,7 @@ def _py_verdict(text: str) -> str:
 def oracle(tmp_path_factory):
     zig = _zig()
     if zig is None:
-        pytest.skip("zig is not installed; cannot build libkeel-engine on the host")
+        pytest.skip("zig is not installed; cannot build libtrace-engine on the host")
     out = tmp_path_factory.mktemp("kct_oracle")
     src = out / "kct_oracle.c"
     src.write_text(ORACLE_C, encoding="utf-8")

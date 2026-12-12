@@ -2,7 +2,7 @@
  * runs scroll at full frame rate. Follows the tail while live unless the user scrolls up. */
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
-import type { EventKind, KeelEvent } from '../types';
+import type { EventKind, StreamEvent } from '../types';
 import type { RunModel } from '../lib/runModel';
 import { fmtDuration, fmtNumber, fmtRunTime, fmtValue } from '../lib/format';
 import { KindTag } from '../components/ui';
@@ -18,7 +18,7 @@ function kindBucket(k: EventKind): KindFilter {
   return (OTHER as string[]).includes(k) ? 'other' : (k as KindFilter);
 }
 
-export function eventService(ev: KeelEvent): string {
+export function eventService(ev: StreamEvent): string {
   switch (ev.kind) {
     case 'msg': case 'reply': case 'pulse': case 'violation': case 'fault': case 'stub_reply': return ev.service ?? '';
     case 'component': return ev.comp;
@@ -26,7 +26,7 @@ export function eventService(ev: KeelEvent): string {
   }
 }
 
-export function eventName(ev: KeelEvent): string {
+export function eventName(ev: StreamEvent): string {
   switch (ev.kind) {
     case 'msg': case 'reply': case 'fault': case 'stub_reply': return ev.msg_id;
     case 'violation': return ev.msg_id;
@@ -40,7 +40,7 @@ export function eventName(ev: KeelEvent): string {
   }
 }
 
-export function eventDetail(ev: KeelEvent, model: RunModel): string {
+export function eventDetail(ev: StreamEvent, model: RunModel): string {
   switch (ev.kind) {
     case 'msg': {
       const d = Object.entries(ev.decoded ?? {}).slice(0, 4).map(([k, v]) => `${k}=${fmtValue(v)}`).join(' ');

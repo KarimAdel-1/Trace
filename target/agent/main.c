@@ -1,11 +1,11 @@
 /*
- * main.c - keel-agent entry point.
+ * main.c - trace-agent entry point.
  *
- *   keel-agent [-p port] [-P drain_prio] [-R replay_prio] [-d shim_dir] [-t trace_dir]
+ *   trace-agent [-p port] [-P drain_prio] [-R replay_prio] [-d shim_dir] [-t trace_dir]
  *              [-T tracelogger] [-v]
  *
- * Start-up: create the shared fault table (/keel_faults), remove stale rings left by a
- * previous agent that was killed, attach "keel/agent" for shim registration, then serve
+ * Start-up: create the shared fault table (/trc_faults), remove stale rings left by a
+ * previous agent that was killed, attach "trace/agent" for shim registration, then serve
  * the TCP control protocol. SIGTERM/SIGINT stop any run cleanly and exit.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -32,7 +32,7 @@ volatile int g_quit;
 
 #define DEFAULT_DRAIN_PRIO   50
 #define DEFAULT_REPLAY_PRIO  20
-#define DEFAULT_TRACE_DIR    "/tmp/keel"
+#define DEFAULT_TRACE_DIR    "/tmp/trace"
 #define SHM_DIR              "/dev/shmem"
 
 /* ------------------------------------------------------------------ logging */
@@ -43,7 +43,7 @@ static void vlog(const char *fmt, va_list ap)
     struct timespec ts;
     int n;
     clock_gettime(CLOCK_REALTIME, &ts);
-    n = snprintf(line, sizeof line, "keel-agent[%ld.%03ld]: ", (long)ts.tv_sec,
+    n = snprintf(line, sizeof line, "trace-agent[%ld.%03ld]: ", (long)ts.tv_sec,
                  ts.tv_nsec / 1000000L);
     if (n > 0 && (size_t)n < sizeof line)
         vsnprintf(line + n, sizeof line - (size_t)n, fmt, ap);
@@ -73,23 +73,23 @@ void agent_debug(const char *fmt, ...)
 static void usage(void)
 {
     fprintf(stderr,
-            "usage: keel-agent [options]\n"
+            "usage: trace-agent [options]\n"
             "  -p port        TCP control port (default %d)\n"
             "  -P prio        ring drain thread priority, SCHED_FIFO (default %d)\n"
             "  -R prio        replay sender priority (default %d, 0 = inherit)\n"
-            "  -d dir         directory holding libkeel-shim.so (default: the agent's own)\n"
+            "  -d dir         directory holding libtrace-shim.so (default: the agent's own)\n"
             "  -t dir         directory for kernel traces (default %s)\n"
             "  -T path        tracelogger executable (default: tracelogger in PATH)\n"
             "  -v             verbose logging\n",
-            KEEL_AGENT_PORT, DEFAULT_DRAIN_PRIO, DEFAULT_REPLAY_PRIO, DEFAULT_TRACE_DIR);
+            TRC_AGENT_PORT, DEFAULT_DRAIN_PRIO, DEFAULT_REPLAY_PRIO, DEFAULT_TRACE_DIR);
     exit(2);
 }
 
 static int parse_int_opt(const char *opt, const char *s, int lo, int hi)
 {
     uint64_t v;
-    if (keel_parse_u64(s, &v) != 0 || (int64_t)v < lo || (int64_t)v > hi) {
-        fprintf(stderr, "keel-agent: %s expects a number in [%d, %d]\n", opt, lo, hi);
+    if (trc_parse_u64(s, &v) != 0 || (int64_t)v < lo || (int64_t)v > hi) {
+        fprintf(stderr, "trace-agent: %s expects a number in [%d, %d]\n", opt, lo, hi);
         exit(2);
     }
     return (int)v;
@@ -124,33 +124,33 @@ static int create_fault_table(void)
 {
     int fd;
     void *p;
-    keel_fault_table *t;
+    trc_fault_table *t;
 
-    shm_unlink(KEEL_FAULTS_NAME);            /* left over from an agent that was killed */
-    fd = shm_open(KEEL_FAULTS_NAME, O_RDWR | O_CREAT | O_EXCL, 0666);
+    shm_unlink(TRC_FAULTS_NAME);            /* left over from an agent that was killed */
+    fd = shm_open(TRC_FAULTS_NAME, O_RDWR | O_CREAT | O_EXCL, 0666);
     if (fd == -1) {
-        agent_log("shm_open(%s): %s", KEEL_FAULTS_NAME, strerror(errno));
+        agent_log("shm_open(%s): %s", TRC_FAULTS_NAME, strerror(errno));
         return -1;
     }
     /* Components may run as other users; they need to read faults and claim them. */
     fchmod(fd, 0666);
-    if (ftruncate(fd, (off_t)KEEL_FAULTS_BYTES) != 0) {
-        agent_log("ftruncate(%s): %s", KEEL_FAULTS_NAME, strerror(errno));
+    if (ftruncate(fd, (off_t)TRC_FAULTS_BYTES) != 0) {
+        agent_log("ftruncate(%s): %s", TRC_FAULTS_NAME, strerror(errno));
         close(fd);
-        shm_unlink(KEEL_FAULTS_NAME);
+        shm_unlink(TRC_FAULTS_NAME);
         return -1;
     }
-    p = mmap(NULL, KEEL_FAULTS_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    p = mmap(NULL, TRC_FAULTS_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (p == MAP_FAILED) {
-        agent_log("mmap(%s): %s", KEEL_FAULTS_NAME, strerror(errno));
-        shm_unlink(KEEL_FAULTS_NAME);
+        agent_log("mmap(%s): %s", TRC_FAULTS_NAME, strerror(errno));
+        shm_unlink(TRC_FAULTS_NAME);
         return -1;
     }
-    t = (keel_fault_table *)p;
-    memset(t, 0, KEEL_FAULTS_BYTES);
-    t->version = KEEL_FAULTS_VERSION;
-    __atomic_store_n(&t->magic, KEEL_FAULTS_MAGIC, __ATOMIC_RELEASE);   /* valid last */
+    t = (trc_fault_table *)p;
+    memset(t, 0, TRC_FAULTS_BYTES);
+    t->version = TRC_FAULTS_VERSION;
+    __atomic_store_n(&t->magic, TRC_FAULTS_MAGIC, __ATOMIC_RELEASE);   /* valid last */
     g_agent.faults = t;
     return 0;
 }
@@ -164,8 +164,8 @@ static void remove_stale_rings(void)
     if (d == NULL)
         return;
     while ((e = readdir(d)) != NULL) {
-        char name[KEEL_RING_NAME_MAX + 2];
-        if (strncmp(e->d_name, "keel_ring_", 10) != 0)
+        char name[TRC_RING_NAME_MAX + 2];
+        if (strncmp(e->d_name, &TRC_RING_NAME_PREFIX[1], sizeof TRC_RING_NAME_PREFIX - 2) != 0)
             continue;
         snprintf(name, sizeof name, "/%s", e->d_name);
         if (shm_unlink(name) == 0)
@@ -188,8 +188,8 @@ static void build_info(void)
 
     jb_init(&j);
     jb_begin(&j);
-    jb_kstr(&j, "agent", "keel-agent");
-    jb_kstr(&j, "version", KEEL_AGENT_VERSION);
+    jb_kstr(&j, "agent", "trace-agent");
+    jb_kstr(&j, "version", TRC_AGENT_VERSION);
     jb_kstr(&j, "os", u.sysname[0] ? u.sysname : "QNX");
     jb_kstr(&j, "release", u.release);
     jb_kstr(&j, "arch", u.machine);
@@ -223,7 +223,7 @@ int main(int argc, char **argv)
     int opt, rc;
 
     memset(&g_agent, 0, sizeof g_agent);
-    g_agent.port = KEEL_AGENT_PORT;
+    g_agent.port = TRC_AGENT_PORT;
     g_agent.drain_prio = DEFAULT_DRAIN_PRIO;
     g_agent.replay_prio = DEFAULT_REPLAY_PRIO;
     agent_strlcpy(g_agent.trace_dir, DEFAULT_TRACE_DIR, sizeof g_agent.trace_dir);
@@ -246,14 +246,14 @@ int main(int argc, char **argv)
         usage();
     if (shim_dir[0] == '\0')
         default_shim_dir(shim_dir, sizeof shim_dir);
-    if ((size_t)snprintf(g_agent.shim_path, sizeof g_agent.shim_path, "%s/libkeel-shim.so",
+    if ((size_t)snprintf(g_agent.shim_path, sizeof g_agent.shim_path, "%s/libtrace-shim.so",
                          shim_dir) >= sizeof g_agent.shim_path) {
-        fprintf(stderr, "keel-agent: shim directory path too long\n");
+        fprintf(stderr, "trace-agent: shim directory path too long\n");
         return 2;
     }
 
     g_agent.pid = getpid();
-    g_agent.start_ns = keel_mono_ns();
+    g_agent.start_ns = trc_mono_ns();
     if (geteuid() != 0)
         agent_log("warning: not running as root; name_attach, priorities above the "
                   "unprivileged limit and TraceEvent need the matching procmgr abilities");
@@ -277,10 +277,10 @@ int main(int argc, char **argv)
         return 1;
     remove_stale_rings();
     if (registry_start() != 0) {
-        shm_unlink(KEEL_FAULTS_NAME);
+        shm_unlink(TRC_FAULTS_NAME);
         return 1;
     }
-    agent_log("keel-agent %s, shim %s, drain priority %d, traces in %s", KEEL_AGENT_VERSION,
+    agent_log("trace-agent %s, shim %s, drain priority %d, traces in %s", TRC_AGENT_VERSION,
               g_agent.shim_path, g_agent.drain_prio, g_agent.trace_dir);
     if (access(g_agent.shim_path, R_OK) != 0)
         agent_log("warning: %s not found; observed launches will be refused", g_agent.shim_path);
@@ -290,9 +290,9 @@ int main(int argc, char **argv)
     run_request_stop();
     run_wait();
     registry_stop();
-    munmap(g_agent.faults, KEEL_FAULTS_BYTES);
-    shm_unlink(KEEL_FAULTS_NAME);
-    keel_contracts_free(g_agent.contracts);
+    munmap(g_agent.faults, TRC_FAULTS_BYTES);
+    shm_unlink(TRC_FAULTS_NAME);
+    trc_contracts_free(g_agent.contracts);
     kidx_free(&g_agent.kidx);
     free(g_agent.kct_text);
     kst_free(g_agent.scenario);

@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
-import type { KeelEvent } from '../types';
+import type { StreamEvent } from '../types';
 import type { Exchange, RunModel } from '../lib/runModel';
 import { fmtDuration, fmtTick, niceTicks } from '../lib/format';
 import { useElementSize } from '../lib/hooks';
@@ -36,7 +36,7 @@ const MINI_H = 30;
 const RIGHT_PAD = 14;
 const MIN_SPAN = 20_000; // 20 µs
 
-interface Hover { x: number; y: number; t: number; ev?: KeelEvent; extra?: string }
+interface Hover { x: number; y: number; t: number; ev?: StreamEvent; extra?: string }
 
 export function Timeline(props: Props) {
   const { model, version, spanNs, live, selectedSeq, onSelect, focus, deadlineNs } = props;
@@ -238,7 +238,7 @@ export function Timeline(props: Props) {
     return new Set<number>();
   }, [selected]);
 
-  const markerFor = (ev: KeelEvent): { px: number; py: number } | null => {
+  const markerFor = (ev: StreamEvent): { px: number; py: number } | null => {
     if (ev.t_ns < t0 || ev.t_ns > t1) return null;
     const px = x(ev.t_ns);
     if (ev.kind === 'msg' || ev.kind === 'reply') {
@@ -256,13 +256,13 @@ export function Timeline(props: Props) {
   };
 
   // ---------------------------------------------------------------- hit testing
-  const hitTest = (px: number, py: number): KeelEvent | undefined => {
+  const hitTest = (px: number, py: number): StreamEvent | undefined => {
     const tol = 6;
     // flag row
     if (py >= AXIS_H && py < lanesTop) {
-      let best: KeelEvent | undefined;
+      let best: StreamEvent | undefined;
       let bd = tol + 1;
-      for (const list of [model.marks, model.faults, visViolations] as KeelEvent[][]) {
+      for (const list of [model.marks, model.faults, visViolations] as StreamEvent[][]) {
         for (const e of list) {
           const d = Math.abs(x(e.t_ns) - px);
           if (d < bd) { bd = d; best = e; }
@@ -273,7 +273,7 @@ export function Timeline(props: Props) {
     const li = Math.floor((py - lanesTop) / laneH);
     const lane = lanes[li];
     if (!lane) return undefined;
-    let best: KeelEvent | undefined;
+    let best: StreamEvent | undefined;
     let bd = tol + 1;
     for (const vv of visViolations) {
       if (model.violationLane(vv) !== lane.name) continue;

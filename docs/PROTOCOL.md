@@ -1,4 +1,4 @@
-# Keel — Formats and Protocols (v1, normative)
+# Trace — Formats and Protocols (v1, normative)
 
 Every component MUST implement these exactly. When in doubt, this file wins; if something is
 missing, choose the simplest compatible behaviour and document it in your module README.
@@ -9,7 +9,7 @@ missing, choose the simplest compatible behaviour and document it in your module
 ```yaml
 contract: brake_ctrl            # unique id, [a-z0-9_]+
 version: 1
-service: keel_demo/brake_ctrl   # name passed to name_attach()/name_open()
+service: trace_demo/brake_ctrl   # name passed to name_attach()/name_open()
 description: Brake controller command interface
 messages:
   - id: BRAKE_INIT              # [A-Z0-9_]+
@@ -59,7 +59,7 @@ Host compiler diagnostics (errors fail compilation; warnings are reported):
   message never reachable in the protocol, pulse code outside `_PULSE_CODE_MINAVAIL..MAXAVAIL` (0..127).
 
 ---------------------------------------------------------------------------------------------------
-## 2. KCT v1 — compiled contract text (host → target, parsed by libkeel-engine)
+## 2. KCT v1 — compiled contract text (host → target, parsed by libtrace-engine)
 
 Line oriented, UTF-8/ASCII, tokens separated by one or more spaces/tabs, `#` starts a comment,
 blank lines ignored. Numbers: decimal, `0x` hex, or floating point (`1.5`, `-2e3`). One file may
@@ -85,7 +85,7 @@ per message, 16 pulses per service, 32 states, 128 transitions, names ≤ 63 cha
 Example (compiled from the YAML above):
 ```
 kct 1
-service keel_demo/brake_ctrl brake_ctrl
+service trace_demo/brake_ctrl brake_ctrl
 msg BRAKE_INIT type 0x2000 size 4 4 reply BRAKE_ACK within_us 5000
 field BRAKE_INIT version u16 2 eq 1
 msg BRAKE_REQ type 0x2001 size 16 16 reply BRAKE_ACK within_us 5000 min_prio 15
@@ -114,13 +114,13 @@ contracts: [radar_fusion, brake_ctrl]       # contract ids to load
 duration_ms: 5000
 trace: true                                  # capture a kernel trace (.kev) with tracelogger
 launch:
-  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
-  - {component: fusion,     path: /tmp/keel/fusion, args: ["-p", "10"]}
-  - {component: radar,      path: /tmp/keel/radar}
-  - {component: cpu_hog,    path: /tmp/keel/cpu_hog, args: ["-p","30","-b","8","-i","500"], observe: false}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/trace/fusion, args: ["-p", "10"]}
+  - {component: radar,      path: /tmp/trace/radar}
+  - {component: cpu_hog,    path: /tmp/trace/cpu_hog, args: ["-p","30","-b","8","-i","500"], observe: false}
 stubs: []                                    # service names the agent should serve itself
 faults:
-  - {at_ms: 2000, kind: delay_us, service: keel_demo/brake_ctrl, message: BRAKE_REQ, value: 7000, count: 1}
+  - {at_ms: 2000, kind: delay_us, service: trace_demo/brake_ctrl, message: BRAKE_REQ, value: 7000, count: 1}
 marks:
   - {at_ms: 1000, label: "load phase begins"}
 sends: []                                    # replay inputs, see below
@@ -152,7 +152,7 @@ end
 ```
 `expect` lines are evaluated by the **host** after the run (the agent ignores them except to echo).
 `send` lines are executed by the agent: it `name_open()`s the service and `MsgSend()`s the payload at
-the given offset from run start, observing the round trip like any other client (comp = `keel-replay`).
+the given offset from run start, observing the round trip like any other client (comp = `trace-replay`).
 
 ---------------------------------------------------------------------------------------------------
 ## 4. Agent control protocol — TCP port 7878 (target listens)
@@ -161,7 +161,7 @@ Host → agent: ASCII command lines terminated by `\n`. Commands with a body giv
 body follows immediately after the newline.
 
 ```
-HELLO keel/1
+HELLO trace/1
 LOAD <nbytes>\n<KCT text>
 SCENARIO <nbytes>\n<KST text>
 RUN <run_id>                 # run_id: [A-Za-z0-9_-]{1,40}
@@ -177,8 +177,11 @@ exactly one `ack` (plus whatever events follow):
 {"kind":"ack","cmd":"LOAD","ok":true,"detail":"2 services"}
 {"kind":"ack","cmd":"LOAD","ok":false,"error":"line 7: unknown field type 'u24'"}
 ```
-`HELLO` ack detail contains `{"agent":"keel-agent","version":"0.1.0","os":"QNX","release":"8.0.0","arch":"x86_64","hostname":"..."}`
+`HELLO` ack detail contains `{"agent":"trace-agent","version":"0.1.0","os":"QNX","release":"8.0.0","arch":"x86_64","hostname":"..."}`
 as an object under `"info"`.
+
+`FETCH_TRACE` serves the most recent traced run. The agent deletes a run's `.kev` when the next traced run
+starts, because the trace directory may be RAM.
 
 Run lifecycle: `LOAD` → `SCENARIO` → `RUN` → events stream → agent sends `run_end` automatically after
 `duration_ms` (or on `STOP`). Only one run at a time.
@@ -217,7 +220,7 @@ Violation rule ids (closed set): `size`, `unknown_type`, `field.eq`, `field.rang
 `pulse.period`, `pulse.missing`, `protocol.order`, `prio.min`, `transport.error`.
 
 ---------------------------------------------------------------------------------------------------
-## 6. Host HTTP API — `keel serve` on 127.0.0.1:8787 (JSON unless noted)
+## 6. Host HTTP API — `trace serve` on 127.0.0.1:8787 (JSON unless noted)
 
 ```
 GET  /api/status                         {version, ai_enabled, ai_model, workspace, targets:[...]}
@@ -243,8 +246,8 @@ Errors: HTTP 4xx/5xx with `{"error": "..."}`. Static Studio files served from `/
 
 Workspace: the directory given by `--workspace` (default: current dir). Contracts are discovered at
 `<ws>/contracts/*.yaml` and `<ws>/**/contracts/*.yaml`; scenarios at `<ws>/**/scenarios/*.yaml`;
-regressions saved to `<ws>/regressions/<name>.yaml`; database at `<ws>/.keel/keel.db`; traces at
-`<ws>/.keel/traces/<run_id>.kev`.
+regressions saved to `<ws>/regressions/<name>.yaml`; database at `<ws>/.trace/trace.db`; traces at
+`<ws>/.trace/traces/<run_id>.kev`.
 
 ---------------------------------------------------------------------------------------------------
 ## 7. Verdict rules (host)
@@ -254,3 +257,12 @@ A run passes iff: every `expect` line holds, AND (if the scenario has no `expect
 wildcards). `expect violation` fails if none matches. `expect max_latency_us <msg> <n>` fails if any
 reply to `<msg>` has `latency_ns > n*1000`. Each expectation result carries the evidence `seq`s that
 decided it.
+
+Absence of evidence is never a pass. A run also fails when:
+- an expectation names a message that was never observed (`*`: nothing at all was observed), or a
+  deadline expectation (`timing.reply_within`, `max_latency_us`) saw no reply;
+- a request under a deadline expectation got no reply at all (`timing.no_reply`), unless the scenario
+  expects that violation;
+- the run did not complete (`run_end` missing, or its reason is not `duration`);
+- a launched component exited with a non-zero status or a signal before `duration_ms`;
+- `run_end.stats.records_lost` is not zero.

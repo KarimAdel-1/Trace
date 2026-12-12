@@ -4,8 +4,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#ifndef KEEL_DEMO_UTIL_H
-#define KEEL_DEMO_UTIL_H
+#ifndef TRC_DEMO_UTIL_H
+#define TRC_DEMO_UTIL_H
 
 #include <errno.h>
 #include <pthread.h>
@@ -54,7 +54,7 @@ static inline void demo_log(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    /* One write per line keeps lines intact when keel-agent captures stdout. */
+    /* One write per line keeps lines intact when trace-agent captures stdout. */
     fprintf(stdout, "%s: %s\n", demo_prog, line);
     fflush(stdout);
 }
@@ -157,4 +157,4 @@ static inline void demo_burn_cpu_us(unsigned us)
     } while ((uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec < target);
 }
 
-#endif /* KEEL_DEMO_UTIL_H */
+#endif /* TRC_DEMO_UTIL_H */

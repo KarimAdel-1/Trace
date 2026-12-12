@@ -2,7 +2,7 @@
 
 Engine kinds (msg, reply, pulse, violation) are produced by the real C engine (compiled with
 zig cc from target/engine) and compared key-for-key, in order, with the simulator's events.
-Agent-side kinds are checked against the canonical key sequences that keel-agent writes in
+Agent-side kinds are checked against the canonical key sequences that trace-agent writes in
 target/agent/run.c (kept in sync by hand; see AGENT_SHAPES).
 """
 
@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PROJECT_DIR
-from keel.runner import execute_run
+from trace_qnx.runner import execute_run
 
 COMMON = ["seq", "t_ns", "kind", "run_id", "simulated"]
 
@@ -52,21 +52,21 @@ def sim_events(tmp_path_factory):
     """Events from simulator runs that together cover every event kind and violation variant."""
     import shutil as _sh
     from conftest import EXAMPLES_DIR
-    from keel.workspace import Workspace
+    from trace_qnx.workspace import Workspace
     root = tmp_path_factory.mktemp("shapes") / "ws"
-    _sh.copytree(EXAMPLES_DIR, root, ignore=_sh.ignore_patterns(".keel", "regressions"))
+    _sh.copytree(EXAMPLES_DIR, root, ignore=_sh.ignore_patterns(".trace", "regressions"))
     ws = Workspace(root)
-    os.environ["KEEL_SIM_SPEED"] = "100"
+    os.environ["TRACE_SIM_SPEED"] = "100"
     try:
         events = []
         for name in ("priority_inversion", "clamp_bug", "stubbed_brake", "fault_injection"):
             events += ws.store.get_events(execute_run(ws, name, "sim"))
     finally:
-        os.environ.pop("KEEL_SIM_SPEED", None)
+        os.environ.pop("TRACE_SIM_SPEED", None)
     return events
 
 
-def test_agent_side_kinds_match_keel_agent(sim_events):
+def test_agent_side_kinds_match_trc_agent(sim_events):
     seen = set()
     for ev in sim_events:
         kind = ev["kind"]
@@ -104,7 +104,7 @@ def engine_events(tmp_path_factory):
     srcs = [str(p) for p in sorted((engine / "src").glob("*.c"))] + [str(engine / "tools" / "emit_samples.c")]
     subprocess.run([zig, "cc", "-std=c99", "-O1", "-I", str(engine / "include"), "-I", str(engine / "src"),
                     "-o", str(exe), *srcs], check=True, capture_output=True, timeout=300)
-    from keel.workspace import Workspace
+    from trace_qnx.workspace import Workspace
     from conftest import EXAMPLES_DIR
     kct = out / "bundle.kct"
     kct.write_text(Workspace(EXAMPLES_DIR).bundle_kct(["radar_fusion", "brake_ctrl"]), encoding="utf-8")

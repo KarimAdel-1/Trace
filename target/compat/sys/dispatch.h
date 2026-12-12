@@ -2,8 +2,8 @@
  * NOT A QNX HEADER. Host syntax-check stub only - see target/compat/README.md.
  * Prototypes follow the QNX SDP 8.0 C Library Reference; constant values are placeholders.
  */
-#ifndef KEEL_COMPAT_SYS_DISPATCH_H
-#define KEEL_COMPAT_SYS_DISPATCH_H
+#ifndef TRC_COMPAT_SYS_DISPATCH_H
+#define TRC_COMPAT_SYS_DISPATCH_H
 
 #include <sys/neutrino.h>
 

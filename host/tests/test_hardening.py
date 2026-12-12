@@ -10,19 +10,19 @@ import time
 import pytest
 
 from conftest import make_events
-from keel.contracts import compile_yaml
-from keel.events import MalformedEvent, normalize_event
-from keel.report import render_html
-from keel.runner import RunError, execute_run
-from keel.scenario import compile_scenario
-from keel.verdict import evaluate
+from trace_qnx.contracts import compile_yaml
+from trace_qnx.events import MalformedEvent, normalize_event
+from trace_qnx.report import render_html
+from trace_qnx.runner import RunError, execute_run
+from trace_qnx.scenario import compile_scenario
+from trace_qnx.verdict import evaluate
 
 from test_server import call, server, sse, start_run, wait_finished  # noqa: F401  (fixture)
 
 
 @pytest.fixture(autouse=True)
 def fast_sim(monkeypatch):
-    monkeypatch.setenv("KEEL_SIM_SPEED", "50")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "50")
 
 
 # ------------------------------------------------------------------------------- YAML
@@ -131,7 +131,7 @@ def test_report_escapes_target_controlled_strings():
 
 
 class ScriptedAgent:
-    """Acks HELLO/LOAD/SCENARIO/RUN like keel-agent, then sends ``lines`` (bytes) after RUN."""
+    """Acks HELLO/LOAD/SCENARIO/RUN like trace-agent, then sends ``lines`` (bytes) after RUN."""
 
     def __init__(self, lines: list[bytes], *, hang: bool = False, flood: bool = False) -> None:
         self.lines, self.hang, self.flood = lines, hang, flood
@@ -179,7 +179,7 @@ class ScriptedAgent:
                     del buf[: int(arg)]
                 if name == "HELLO":
                     send({"kind": "ack", "cmd": "HELLO", "ok": True,
-                          "info": {"agent": "keel-agent", "os": "QNX"}})
+                          "info": {"agent": "trace-agent", "os": "QNX"}})
                 elif name == "RUN":
                     send({"kind": "ack", "cmd": "RUN", "ok": True})
                     for raw in self.lines:
@@ -245,7 +245,7 @@ def test_garbage_or_disconnect_mid_run_marks_the_run_as_error(example_ws, tail):
 
 
 def test_agent_that_never_ends_the_run_hits_the_deadline(example_ws, monkeypatch):
-    import keel.runner as runner
+    import trace_qnx.runner as runner
     monkeypatch.setattr(runner, "STOP_GRACE_S", 0.2)
     monkeypatch.setattr(runner, "ABORT_GRACE_S", 0.5)
     agent = ScriptedAgent([_j(START)], flood=True)
@@ -282,7 +282,7 @@ def test_cross_origin_state_changes_are_refused(server):  # noqa: F811
 @pytest.mark.parametrize("path", [
     "/api/contracts/..", "/api/contracts/..%2f..%2fsecret", "/api/contracts/%2e%2e",
     "/api/scenarios/..%2fcontracts%2fbrake_ctrl", "/api/scenarios/..%5c..%5csecret",
-    "/api/runs/..%2f..%2fkeel.db", "/api/runs/..", "/api/runs/..%5ckeel/trace",
+    "/api/runs/..%2f..%2ftrace.db", "/api/runs/..", "/api/runs/..%5ctrace/trace",
     "/api/runs/..%2f..%2f/report", "/api/runs/x%00y/trace",
 ])
 def test_path_parameters_cannot_traverse(server, path):  # noqa: F811
@@ -333,7 +333,7 @@ def test_stream_of_an_abandoned_run_ends(server):  # noqa: F811
     assert head.status == 200 and frames[-1][0] == "end" and time.monotonic() - t0 < 10
     listed = {r["run_id"]: r for r in call(server, "GET", "/api/runs").json}
     assert listed["abandoned-1"]["verdict"] == "interrupted"
-    # A run started just now by another process (keel run) is shown as running, not interrupted.
+    # A run started just now by another process (trace run) is shown as running, not interrupted.
     store.create_run("other-proc-1", "nominal", "10.0.0.9:7878", False, yaml_text)
     listed = {r["run_id"]: r for r in call(server, "GET", "/api/runs").json}
     assert listed["other-proc-1"]["verdict"] == "running"
@@ -365,7 +365,7 @@ def test_many_sse_clients_and_disconnects_do_not_leak_threads(server):  # noqa: 
 
 
 def test_exposure_warning_only_off_loopback():
-    from keel.server.app import exposure_warning
+    from trace_qnx.server.app import exposure_warning
     assert exposure_warning("127.0.0.1", 8787) is None and exposure_warning("localhost", 1) is None
     assert "no authentication" in exposure_warning("0.0.0.0", 8787)
 
@@ -374,7 +374,7 @@ def test_exposure_warning_only_off_loopback():
 
 
 def _cli(capsys, *argv):
-    from keel.cli import main
+    from trace_qnx.cli import main
     code = main(list(argv) + ["--no-color"])
     out = capsys.readouterr()
     return code, out.out, out.err
@@ -405,14 +405,14 @@ def test_cli_unreachable_target_hints_port_forwarding(capsys, example_ws):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     code, out, err = _cli(capsys, "run", "nominal", "-w", str(example_ws.root), "--target", f"127.0.0.1:{port}")
-    assert code == 2 and "hostfwd=tcp::" in out and "keel doctor" in out
+    assert code == 2 and "hostfwd=tcp::" in out and "trace doctor" in out
     code, out, _ = _cli(capsys, "doctor", "-w", str(example_ws.root), "--target", f"127.0.0.1:{port}",
                         "--timeout", "1")
     assert code == 1 and "hostfwd" in out
 
 
 def test_target_hint_for_qemu_guest_address():
-    from keel.cli import _target_hint
+    from trace_qnx.cli import _target_hint
     hints = _target_hint("10.0.2.15:7878", "cannot connect to agent: timed out")
     assert any("127.0.0.1:7878" in h and "hostfwd" in h for h in hints)
 

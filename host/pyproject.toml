@@ -3,9 +3,9 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "keel"
+name = "trace-qnx"
 version = "0.1.0"
-description = "Keel: contract-based integration validation for QNX 8.0 systems (host tools)"
+description = "Trace: contract-based integration validation for QNX 8.0 systems (host tools)"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
@@ -17,17 +17,17 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-ai = ["anthropic>=0.40"]
+ai = ["openai>=3.0"]
 test = ["pytest>=7"]
 
 [project.scripts]
-keel = "keel.cli:main"
+trace = "trace_qnx.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["keel*"]
+include = ["trace_qnx*"]
 
 [tool.setuptools.package-data]
-keel = ["server/static/**/*"]
+trace_qnx = ["server/static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -150,7 +150,7 @@ function ScenarioDetailPanel({ name, summary }: { name: string; summary?: Scenar
                 <CodeBlock text={d.yaml} lang="yaml" />
               </div>
               <div className="stack" style={{ gap: 6, minWidth: 0 }}>
-                <div className="label">Compiled KST v1 (sent to keel-agent)</div>
+                <div className="label">Compiled KST v1 (sent to trace-agent)</div>
                 {d.kst ? <CodeBlock text={d.kst} lang="kct" /> : <div className="muted">Not compiled: fix the diagnostics above.</div>}
               </div>
             </div>

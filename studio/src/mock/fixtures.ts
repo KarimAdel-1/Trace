@@ -6,7 +6,7 @@ export const MOCK_CONTRACTS: Record<string, { path: string; yaml: string }> = {
     path: 'examples/brake-by-wire/contracts/brake_ctrl.yaml',
     yaml: `contract: brake_ctrl
 version: 1
-service: keel_demo/brake_ctrl
+service: trace_demo/brake_ctrl
 description: Brake controller command interface
 messages:
   - id: BRAKE_INIT
@@ -46,7 +46,7 @@ protocol:
     path: 'examples/brake-by-wire/contracts/radar_fusion.yaml',
     yaml: `contract: radar_fusion
 version: 1
-service: keel_demo/fusion
+service: trace_demo/fusion
 description: Radar frames and sensor tick into the fusion process
 messages:
   - id: RADAR_FRAME
@@ -175,15 +175,15 @@ export const MOCK_SCENARIOS: MockScenarioSpec[] = [
 
 export function scenarioYaml(s: MockScenarioSpec): string {
   const launch: string[] = [];
-  if (!s.stubBrake) launch.push('  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}');
+  if (!s.stubBrake) launch.push('  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: [], priority: 20}');
   const fusionArgs = [`"-p", "${s.fusionPrio}"`];
   if (s.clampBug) fusionArgs.push('"--clamp-bug"');
   if (s.skipInit) fusionArgs.push('"--skip-init"');
-  launch.push(`  - {component: fusion,     path: /tmp/keel/fusion, args: [${fusionArgs.join(', ')}]}`);
-  launch.push('  - {component: radar,      path: /tmp/keel/radar, priority: 35}');
-  if (s.hog) launch.push('  - {component: cpu_hog,    path: /tmp/keel/cpu_hog, args: ["-p","30","-b","8","-i","500"], observe: false}');
+  launch.push(`  - {component: fusion,     path: /tmp/trace/fusion, args: [${fusionArgs.join(', ')}]}`);
+  launch.push('  - {component: radar,      path: /tmp/trace/radar, priority: 35}');
+  if (s.hog) launch.push('  - {component: cpu_hog,    path: /tmp/trace/cpu_hog, args: ["-p","30","-b","8","-i","500"], observe: false}');
   const faults = s.delayFaultAtMs !== null
-    ? `faults:\n  - {at_ms: ${s.delayFaultAtMs}, kind: delay_us, service: keel_demo/brake_ctrl, message: BRAKE_REQ, value: 7000, count: 1}\n`
+    ? `faults:\n  - {at_ms: ${s.delayFaultAtMs}, kind: delay_us, service: trace_demo/brake_ctrl, message: BRAKE_REQ, value: 7000, count: 1}\n`
     : 'faults: []\n';
   const expect = s.expect.length
     ? 'expect:\n' + s.expect.map((e) =>
@@ -198,7 +198,7 @@ duration_ms: ${s.durationMs}
 trace: ${s.trace}
 launch:
 ${launch.join('\n')}
-stubs: [${s.stubBrake ? 'keel_demo/brake_ctrl' : ''}]
+stubs: [${s.stubBrake ? 'trace_demo/brake_ctrl' : ''}]
 ${faults}marks:
   - {at_ms: 1000, label: "load phase begins"}
 sends: ${s.replay ? '[]   # 250 recorded RADAR_FRAME inputs replayed (elided)' : '[]'}
@@ -207,12 +207,12 @@ ${expect}`;
 
 export function scenarioKst(s: MockScenarioSpec): string {
   const lines = ['kst 1', `name ${s.name}`, `duration_ms ${s.durationMs}`, `trace ${s.trace ? 'on' : 'off'}`];
-  if (!s.stubBrake) lines.push('launch brake_ctrl 20 1 /tmp/keel/brake_ctrl');
-  lines.push(`launch fusion - 1 /tmp/keel/fusion -p ${s.fusionPrio}${s.clampBug ? ' --clamp-bug' : ''}${s.skipInit ? ' --skip-init' : ''}`);
-  lines.push('launch radar 35 1 /tmp/keel/radar');
-  if (s.hog) lines.push('launch cpu_hog - 0 /tmp/keel/cpu_hog -p 30 -b 8 -i 500');
-  if (s.stubBrake) lines.push('stub keel_demo/brake_ctrl');
-  if (s.delayFaultAtMs !== null) lines.push(`fault ${s.delayFaultAtMs} delay_us keel_demo/brake_ctrl BRAKE_REQ 7000 1`);
+  if (!s.stubBrake) lines.push('launch brake_ctrl 20 1 /tmp/trace/brake_ctrl');
+  lines.push(`launch fusion - 1 /tmp/trace/fusion -p ${s.fusionPrio}${s.clampBug ? ' --clamp-bug' : ''}${s.skipInit ? ' --skip-init' : ''}`);
+  lines.push('launch radar 35 1 /tmp/trace/radar');
+  if (s.hog) lines.push('launch cpu_hog - 0 /tmp/trace/cpu_hog -p 30 -b 8 -i 500');
+  if (s.stubBrake) lines.push('stub trace_demo/brake_ctrl');
+  if (s.delayFaultAtMs !== null) lines.push(`fault ${s.delayFaultAtMs} delay_us trace_demo/brake_ctrl BRAKE_REQ 7000 1`);
   lines.push('mark 1000 load phase begins');
   for (const e of s.expect) {
     if (e.kind === 'max_latency_us') lines.push(`expect max_latency_us ${e.message} ${e.value}`);

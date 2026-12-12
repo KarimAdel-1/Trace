@@ -7,7 +7,7 @@
  * responsive. Consumers re-render on `version` changes.
  */
 import type {
-  ComponentEvent, EventKind, FaultEvent, KeelEvent, MarkEvent, MsgEvent, PulseEvent, ReplyEvent,
+  ComponentEvent, EventKind, FaultEvent, StreamEvent, MarkEvent, MsgEvent, PulseEvent, ReplyEvent,
   RunEndEvent, RunStartEvent, TraceEvent, ViolationEvent,
 } from '../types';
 
@@ -74,8 +74,8 @@ export function serviceShortName(service: string): string {
 }
 
 export class RunModel {
-  readonly events: KeelEvent[] = [];
-  readonly bySeq = new Map<number, KeelEvent>();
+  readonly events: StreamEvent[] = [];
+  readonly bySeq = new Map<number, StreamEvent>();
   readonly lanes: Lane[] = [];
   readonly exchanges: Exchange[] = [];
   readonly exchangeByCorr = new Map<number, Exchange>();
@@ -83,7 +83,7 @@ export class RunModel {
   readonly violations: ViolationEvent[] = [];
   readonly faults: FaultEvent[] = [];
   readonly marks: MarkEvent[] = [];
-  readonly logs: KeelEvent[] = [];
+  readonly logs: StreamEvent[] = [];
   readonly latency = new Map<string, LatencySeries>();
   readonly counts = KIND_ZERO();
   /** event seq -> seqs of violations that cite it as evidence */
@@ -105,7 +105,7 @@ export class RunModel {
   private lastSeq = 0;
   private exchangesSorted = true;
 
-  static from(events: KeelEvent[]): RunModel {
+  static from(events: StreamEvent[]): RunModel {
     const m = new RunModel();
     const sorted = [...events].sort((a, b) => a.seq - b.seq);
     for (const ev of sorted) m.add(ev);
@@ -113,7 +113,7 @@ export class RunModel {
   }
 
   /** Add one event. Returns false for duplicates (SSE reconnects may replay). */
-  add(ev: KeelEvent): boolean {
+  add(ev: StreamEvent): boolean {
     if (typeof ev.seq !== 'number' || this.bySeq.has(ev.seq)) return false;
     this.bySeq.set(ev.seq, ev);
     if (ev.seq > this.lastSeq) {
@@ -209,7 +209,7 @@ export class RunModel {
 
   private srcLaneName(src: { comp?: string } | undefined): string {
     const comp = src?.comp || 'unknown';
-    this.ensureLane(comp, comp === 'keel-replay' ? 'replay' : 'component');
+    this.ensureLane(comp, comp === 'trace-replay' ? 'replay' : 'component');
     return comp;
   }
 

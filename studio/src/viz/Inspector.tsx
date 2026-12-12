@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Braces, ChevronDown, ChevronRight, Info, Sparkles, X } from 'lucide-react';
 import type {
-  AiExplanation, ContractField, KeelEvent, MsgEvent, ReplyEvent, ViolationEvent,
+  AiExplanation, ContractField, StreamEvent, MsgEvent, ReplyEvent, ViolationEvent,
 } from '../types';
 import type { RunModel } from '../lib/runModel';
 import { ContractIndex, checkField } from '../lib/contracts';
@@ -211,7 +211,7 @@ function LatencyBar({ latencyNs, deadlineNs }: { latencyNs: number; deadlineNs: 
   );
 }
 
-function PulseBody({ ev, contracts }: { ev: Extract<KeelEvent, { kind: 'pulse' }>; contracts: ContractIndex }) {
+function PulseBody({ ev, contracts }: { ev: Extract<StreamEvent, { kind: 'pulse' }>; contracts: ContractIndex }) {
   const spec = contracts.service(ev.service)?.pulses.find((p) => p.id === ev.pulse_id || p.code === ev.code);
   const period = spec?.period_us ? spec.period_us * 1000 : null;
   const jitter = spec?.jitter_us ? spec.jitter_us * 1000 : 0;

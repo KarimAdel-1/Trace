@@ -2,8 +2,8 @@
  * NOT A QNX HEADER. Host syntax-check stub only - see target/compat/README.md.
  * Prototypes follow the QNX SDP 8.0 C Library Reference; constant values are placeholders.
  */
-#ifndef KEEL_COMPAT_SYS_NEUTRINO_H
-#define KEEL_COMPAT_SYS_NEUTRINO_H
+#ifndef TRC_COMPAT_SYS_NEUTRINO_H
+#define TRC_COMPAT_SYS_NEUTRINO_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -12,7 +12,7 @@
 #include <sys/types.h>
 #include <sys/uio.h>
 
-#define KEEL_COMPAT_SYNTAX_ONLY 1
+#define TRC_COMPAT_SYNTAX_ONLY 1
 
 /* QNX's <errno.h> defines EOK (0); musl does not. */
 #ifndef EOK

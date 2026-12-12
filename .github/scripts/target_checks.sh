@@ -18,7 +18,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 T="$ROOT/target"
 WHAT=${1:-all}
-OUT=${TMPDIR:-/tmp}/keel_target_checks
+OUT=${TMPDIR:-/tmp}/trc_target_checks
 mkdir -p "$OUT"
 
 command -v zig >/dev/null 2>&1 || { echo "zig not found" >&2; exit 2; }
@@ -31,9 +31,9 @@ syntax_check() {
         case $group in
             agent)          dir=agent; extra="" ;;
             shim)           dir=shim;  extra="-fPIC -fvisibility=hidden" ;;
-            probe)          dir=shim;  extra="-DKEEL_PROBE_STATIC" ;;
+            probe)          dir=shim;  extra="-DTRC_PROBE_STATIC" ;;
             demo)           dir=demo;  extra="" ;;
-            probe-consumer) dir=demo;  extra="-include $T/shim/keel_probe.h" ;;
+            probe-consumer) dir=demo;  extra="-include $T/shim/trc_probe.h" ;;
         esac
         for f in "$T/$dir"/*.c; do
             obj="$OUT/${group}_$(basename "$f" .c).o"

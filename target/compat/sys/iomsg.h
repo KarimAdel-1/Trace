@@ -1,9 +1,9 @@
 /*
  * NOT A QNX HEADER. Host syntax-check stub only - see target/compat/README.md.
- * Only the message-type range constants Keel uses.
+ * Only the message-type range constants Trace uses.
  */
-#ifndef KEEL_COMPAT_SYS_IOMSG_H
-#define KEEL_COMPAT_SYS_IOMSG_H
+#ifndef TRC_COMPAT_SYS_IOMSG_H
+#define TRC_COMPAT_SYS_IOMSG_H
 
 #include <stdint.h>
 

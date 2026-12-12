@@ -1,4 +1,4 @@
-# Keel CI: everything that can be checked without QNX SDP 8.0.
+# Trace CI: everything that can be checked without QNX SDP 8.0.
 # QNX builds (qcc) and on-target runs are not part of CI; see docs/QNX_SETUP.md.
 name: ci
 
@@ -43,14 +43,14 @@ jobs:
       - name: CLI smoke test on the simulator
         working-directory: examples/brake-by-wire
         env:
-          KEEL_SIM_SPEED: "20"
+          TRACE_SIM_SPEED: "20"
         run: |
-          keel check
-          keel run nominal --target sim --no-color
+          trace check
+          trace run nominal --target sim --no-color
           # The demo story: priority_inversion must FAIL (exit 1), priority_fixed must pass.
-          set +e; keel run priority_inversion --target sim --no-color; rc=$?; set -e
+          set +e; trace run priority_inversion --target sim --no-color; rc=$?; set -e
           test "$rc" -eq 1
-          keel run priority_fixed --target sim --no-color
+          trace run priority_fixed --target sim --no-color
 
   engine:
     name: C engine (zig cc, strict + UBSan)
@@ -79,7 +79,7 @@ jobs:
         run: sh .github/scripts/target_checks.sh agent
 
   studio:
-    name: Keel Studio build
+    name: Trace Studio build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,4 +95,4 @@ jobs:
         working-directory: studio
         run: npm run build
       - name: Built output exists
-        run: test -f host/keel/server/static/index.html
+        run: test -f host/trace_qnx/server/static/index.html

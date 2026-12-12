@@ -7,12 +7,12 @@ contracts: [radar_fusion, brake_ctrl]
 duration_ms: 4000
 trace: true
 launch:
-  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
-  - {component: fusion,     path: /tmp/keel/fusion,     args: []}
-  - {component: radar,      path: /tmp/keel/radar,      args: []}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: [], priority: 20}
+  - {component: fusion,     path: /tmp/trace/fusion,     args: []}
+  - {component: radar,      path: /tmp/trace/radar,      args: []}
 stubs: []
 faults:
-  - {at_ms: 2000, kind: delay_us, service: keel_demo/brake_ctrl, message: BRAKE_REQ, value: 7000, count: 1}
+  - {at_ms: 2000, kind: delay_us, service: trace_demo/brake_ctrl, message: BRAKE_REQ, value: 7000, count: 1}
 marks:
   - {at_ms: 2000, label: "inject 7 ms delay into BRAKE_REQ"}
 expect:

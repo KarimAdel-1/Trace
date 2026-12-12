@@ -5,14 +5,14 @@
  *   control (net.c)     prepares and launches the run, handles STOP
  *   drain   (this file) high priority (-P, default 50), wakes every 1 ms on an absolute
  *                       CLOCK_MONOTONIC schedule: drains every ring, orders records by
- *                       timestamp, feeds keel_checker_observe(), runs scheduled marks,
- *                       reaps children, calls keel_checker_tick(), ends the run
+ *                       timestamp, feeds trc_checker_observe(), runs scheduled marks,
+ *                       reaps children, calls trc_checker_tick(), ends the run
  *
- * Checker time ends with the run: keel_checker_tick() never advances past the moment the run's
+ * Checker time ends with the run: trc_checker_tick() never advances past the moment the run's
  * duration elapsed or a STOP/abort was first seen (the "horizon"). Teardown stops the
  * components after that, and a periodic pulse that ceases because its sender was told to stop
  * is not a pulse.missing (nor is a reply cut off by teardown a timing.no_reply). Likewise, when
- * a component exits mid-run, keel_checker_sender_exited() tells the checker not to expect its
+ * a component exits mid-run, trc_checker_sender_exited() tells the checker not to expect its
  * periodic pulses any more; the exit itself is reported as a component event.
  *   registry            accepts shim registrations, attaches their rings
  *   stub x N, replay    run at inherited / configured priority, report via the internal ring
@@ -42,7 +42,7 @@
 
 #include "agent.h"
 
-#define RUN_MAX_RINGS      KEEL_OBSERVED_MAX
+#define RUN_MAX_RINGS      TRC_OBSERVED_MAX
 #define RUN_MAX_PROCS      128
 #define RUN_BATCH_MAX      1024
 #define RUN_REPLYLEN_MAX   256
@@ -54,17 +54,17 @@
 #define RUN_KILL_GRACE_MS  1000
 
 typedef struct {
-    keel_ring *ring;
+    trc_ring *ring;
     int32_t    pid;
-    char       comp[KEEL_NAME_MAX];
+    char       comp[TRC_NAME_MAX];
     uint64_t   overflow_seen;
     int        heap;                  /* internal ring: free(), not munmap() */
 } run_ring;
 
 typedef struct {
     int32_t pid;
-    char    comp[KEEL_NAME_MAX];
-    int     observed;                 /* registered through libkeel-shim */
+    char    comp[TRC_NAME_MAX];
+    int     observed;                 /* registered through libtrace-shim */
 } run_proc;
 
 typedef struct {
@@ -75,7 +75,7 @@ typedef struct {
 } run_replylen;
 
 typedef struct {
-    keel_ring_record rec;
+    trc_ring_record rec;
     uint32_t ring;
     uint32_t holds;
     uint64_t order;
@@ -83,19 +83,19 @@ typedef struct {
 
 typedef struct {
     uint64_t      t_ns;
-    char          service[KEEL_SERVICE_MAX];
-    char          msg_id[KEEL_NAME_MAX];
+    char          service[TRC_SERVICE_MAX];
+    char          msg_id[TRC_NAME_MAX];
     uint64_t      corr;
     size_t        len;
-    unsigned char payload[KEEL_PAYLOAD_MAX];
+    unsigned char payload[TRC_PAYLOAD_MAX];
 } pending_stub;
 
 struct run {
     char                  run_id[48];
     const kst_scenario   *sc;
-    const keel_contracts *contracts;
+    const trc_contracts *contracts;
     const kct_index      *kidx;
-    keel_checker         *checker;
+    trc_checker         *checker;
     pthread_mutex_t       lock;               /* recursive */
     uint64_t              t0;
     volatile int          stop;
@@ -112,10 +112,10 @@ struct run {
 
     run_ring              rings[RUN_MAX_RINGS];
     uint32_t              nrings;             /* published with release/acquire */
-    keel_ring            *internal;
+    trc_ring            *internal;
 
-    keel_fault_entry      fault_defs[KEEL_FAULTS_MAX];
-    int                   fault_logged[KEEL_FAULTS_MAX];
+    trc_fault_entry      fault_defs[TRC_FAULTS_MAX];
+    int                   fault_logged[TRC_FAULTS_MAX];
     int                   mark_done[KST_MAX_MARKS];
 
     int                   tracing;
@@ -143,7 +143,7 @@ static unsigned char  g_pad[RUN_PAD_MAX];
 
 /* ------------------------------------------------------------------ accessors */
 
-keel_ring *run_internal_ring(run_t *r) { return r->internal; }
+trc_ring *run_internal_ring(run_t *r) { return r->internal; }
 
 static uint32_t g_internal_corr;
 uint64_t run_next_corr(void)
@@ -167,7 +167,7 @@ static void ev_open(run_t *r, jbuf *j, const char *kind, uint64_t t_ns)
 {
     jb_init(j);
     jb_begin(j);
-    jb_kuint(j, "seq", keel_checker_reserve_seq(r->checker));
+    jb_kuint(j, "seq", trc_checker_reserve_seq(r->checker));
     jb_kuint(j, "t_ns", t_ns);
     jb_kstr(j, "kind", kind);
     jb_kstr(j, "run_id", r->run_id);
@@ -189,7 +189,7 @@ static void vlog_locked(run_t *r, const char *level, const char *fmt, va_list ap
     vsnprintf(text, sizeof text, fmt, ap);
     if (g_agent.verbose)
         agent_log("[%s] %s", level, text);
-    ev_open(r, &j, "log", rel_ns(r, keel_mono_ns()));
+    ev_open(r, &j, "log", rel_ns(r, trc_mono_ns()));
     jb_kstr(&j, "level", level);
     jb_kstr(&j, "text", text);
     ev_close(&j);
@@ -217,8 +217,8 @@ void run_component_event(run_t *r, const char *comp, pid_t pid, const char *stat
     jbuf j;
     pthread_mutex_lock(&r->lock);
     if (strcmp(state, "exited") == 0)
-        keel_checker_sender_exited(r->checker, (int32_t)pid);
-    ev_open(r, &j, "component", rel_ns(r, keel_mono_ns()));
+        trc_checker_sender_exited(r->checker, (int32_t)pid);
+    ev_open(r, &j, "component", rel_ns(r, trc_mono_ns()));
     jb_kstr(&j, "comp", comp);
     jb_kint(&j, "pid", (int64_t)pid);
     jb_kstr(&j, "state", state);
@@ -275,7 +275,7 @@ static const char *stub_comp(const run_t *r, const char *service)
     return si >= 0 ? r->kidx->svcs[si].contract : service;
 }
 
-static void fill_endpoint(run_t *r, keel_endpoint *d, const keel_ring_endpoint *s,
+static void fill_endpoint(run_t *r, trc_endpoint *d, const trc_ring_endpoint *s,
                           const char *service)
 {
     memset(d, 0, sizeof *d);
@@ -285,7 +285,7 @@ static void fill_endpoint(run_t *r, keel_endpoint *d, const keel_ring_endpoint *
     d->prio = s->prio;
     if (d->comp[0] == '\0' && s->pid > 0) {
         if (s->pid == (int32_t)g_agent.pid) {
-            agent_strlcpy(d->comp, stub_is_stubbed(service) ? stub_comp(r, service) : "keel-agent",
+            agent_strlcpy(d->comp, stub_is_stubbed(service) ? stub_comp(r, service) : "trace-agent",
                           sizeof d->comp);
         } else {
             const run_proc *p = proc_find(r, s->pid);
@@ -335,30 +335,30 @@ static void replylen_put(run_t *r, int32_t pid, int32_t tid, uint32_t len, uint6
 
 /* ------------------------------------------------------------------ engine callback */
 
-static void on_engine_event(void *ctx, const keel_event *ev)
+static void on_engine_event(void *ctx, const trc_event *ev)
 {
     run_t *r = (run_t *)ctx;
     char buf[8192];
-    size_t n = keel_event_to_json(ev, r->run_id, buf, sizeof buf);
+    size_t n = trc_event_to_json(ev, r->run_id, buf, sizeof buf);
 
     if (n < sizeof buf) {
         outq_put_line(buf, n);
     } else {
         char *big = (char *)malloc(n + 1);
         if (big != NULL) {
-            keel_event_to_json(ev, r->run_id, big, n + 1);
+            trc_event_to_json(ev, r->run_id, big, n + 1);
             outq_put_line(big, n);
             free(big);
         }
     }
 
-    if (ev->kind == KEEL_EV_VIOLATION)
-        trace_marker(KEEL_TRACE_CODE_VIOLATION, "keel violation seq=%" PRIu64 " %s %s: %s",
+    if (ev->kind == TRC_EV_VIOLATION)
+        trace_marker(TRC_TRACE_CODE_VIOLATION, "trace violation seq=%" PRIu64 " %s %s: %s",
                      ev->seq, ev->rule, ev->msg_id, ev->message);
 
     /* A reply produced by one of our stub servers also gets a stub_reply event, emitted
      * after this observation's own events (see observe_record). */
-    if (ev->kind == KEEL_EV_REPLY && ev->status >= 0 && r->npend < RUN_PENDING_STUB &&
+    if (ev->kind == TRC_EV_REPLY && ev->status >= 0 && r->npend < RUN_PENDING_STUB &&
         stub_is_stubbed(ev->service) && ev->src.pid == (int32_t)g_agent.pid) {
         pending_stub *p = &r->pend[r->npend++];
         p->t_ns = ev->t_ns;
@@ -397,7 +397,7 @@ static uint64_t wide_corr(uint32_t ring, uint64_t local)
 
 static void emit_fault(run_t *r, const batch_ent *e)
 {
-    const keel_ring_record *rec = &e->rec;
+    const trc_ring_record *rec = &e->rec;
     const kst_fault *f;
     jbuf j;
     if (rec->aux < 0 || (size_t)rec->aux >= r->sc->nfaults)
@@ -416,18 +416,18 @@ static void emit_fault(run_t *r, const batch_ent *e)
     if (f->field[0] != '\0')               /* corrupt: which contract field was overwritten */
         jb_kstr(&j, "field", f->field);
     ev_close(&j);
-    trace_marker(KEEL_TRACE_CODE_FAULT, "keel fault %s %s %s", kst_fault_kind_name(f->kind),
+    trace_marker(TRC_TRACE_CODE_FAULT, "trace fault %s %s %s", kst_fault_kind_name(f->kind),
                  f->service, f->msg_id);
 }
 
 static void observe_record(run_t *r, const batch_ent *e)
 {
-    const keel_ring_record *rec = &e->rec;
-    keel_observation o;
+    const trc_ring_record *rec = &e->rec;
+    trc_observation o;
     size_t size = rec->size;
 
     memset(&o, 0, sizeof o);
-    o.kind = (keel_obs_kind)rec->kind;
+    o.kind = (trc_obs_kind)rec->kind;
     o.t_ns = rel_ns(r, rec->t_mono_ns);
     agent_strlcpy(o.service, rec->service, sizeof o.service);
     fill_endpoint(r, &o.src, &rec->src, rec->service);
@@ -437,19 +437,19 @@ static void observe_record(run_t *r, const batch_ent *e)
     o.pulse_code = rec->pulse_code;
     o.pulse_value = rec->pulse_value;
 
-    if (rec->kind == KEEL_REC_REPLY && !(rec->flags & KEEL_REC_F_SERVER)) {
+    if (rec->kind == TRC_REC_REPLY && !(rec->flags & TRC_REC_F_SERVER)) {
         int i = replylen_find(r, rec->src.pid, rec->src.tid, rec->t_mono_ns);
         if (i >= 0) {
             size = r->rl[i].len;
             r->rl[i].used = 0;
         }
     }
-    if (rec->kind == KEEL_REC_SEND || rec->kind == KEEL_REC_REPLY) {
+    if (rec->kind == TRC_REC_SEND || rec->kind == TRC_REC_REPLY) {
         if (size <= rec->captured) {
             o.data = rec->payload;
             o.len = size;
         } else {
-            /* Only the first KEEL_RING_PAYLOAD_MAX bytes are captured; keep the true size
+            /* Only the first TRC_RING_PAYLOAD_MAX bytes are captured; keep the true size
              * for size checks and zero-fill the rest. */
             size_t n = size < RUN_PAD_MAX ? size : RUN_PAD_MAX;
             memcpy(g_pad, rec->payload, rec->captured);
@@ -460,34 +460,34 @@ static void observe_record(run_t *r, const batch_ent *e)
     }
 
     r->npend = 0;
-    keel_checker_observe(r->checker, &o);
+    trc_checker_observe(r->checker, &o);
     if (r->npend > 0)
         flush_pending_stubs(r);
 }
 
 static void process(run_t *r, const batch_ent *e)
 {
-    const keel_ring_record *rec = &e->rec;
+    const trc_ring_record *rec = &e->rec;
     switch (rec->kind) {
-    case KEEL_REC_FAULT:
+    case TRC_REC_FAULT:
         emit_fault(r, e);
         return;
-    case KEEL_REC_REPLYLEN:
+    case TRC_REC_REPLYLEN:
         replylen_put(r, rec->src.pid, rec->src.tid,
                      rec->status > 0 ? (uint32_t)rec->status : 0u, rec->t_mono_ns);
         return;
-    case KEEL_REC_SEND:
-    case KEEL_REC_REPLY:
-    case KEEL_REC_PULSE:
-    case KEEL_REC_ERROR:
+    case TRC_REC_SEND:
+    case TRC_REC_REPLY:
+    case TRC_REC_PULSE:
+    case TRC_REC_ERROR:
         break;
     default:
         return;
     }
     /* Server-side records are a fallback for clients we do not observe. The shim already
      * filters, but a client may have registered after the server checked. */
-    if ((rec->flags & KEEL_REC_F_SERVER) && pid_is_observed(r, rec->src.pid)) {
-        if (rec->kind != KEEL_REC_PULSE || rec->src.pid != rec->dst.pid)
+    if ((rec->flags & TRC_REC_F_SERVER) && pid_is_observed(r, rec->src.pid)) {
+        if (rec->kind != TRC_REC_PULSE || rec->src.pid != rec->dst.pid)
             return;
     }
     observe_record(r, e);
@@ -497,8 +497,8 @@ static void process(run_t *r, const batch_ent *e)
  * drained yet (it lives in another ring), is worth waiting a drain period for. */
 static int needs_hold(run_t *r, const batch_ent *e)
 {
-    const keel_ring_record *rec = &e->rec;
-    if (rec->kind != KEEL_REC_REPLY || (rec->flags & KEEL_REC_F_SERVER))
+    const trc_ring_record *rec = &e->rec;
+    if (rec->kind != TRC_REC_REPLY || (rec->flags & TRC_REC_F_SERVER))
         return 0;
     if (replylen_find(r, rec->src.pid, rec->src.tid, rec->t_mono_ns) >= 0)
         return 0;
@@ -517,7 +517,7 @@ static void check_overflow(run_t *r)
 {
     uint32_t i, n = __atomic_load_n(&r->nrings, __ATOMIC_ACQUIRE);
     for (i = 0; i < n; i++) {
-        uint64_t ov = keel_ring_overflow(r->rings[i].ring);
+        uint64_t ov = trc_ring_overflow(r->rings[i].ring);
         if (ov != r->rings[i].overflow_seen) {
             uint64_t lost = ov - r->rings[i].overflow_seen;
             r->overflow_total += lost;
@@ -538,8 +538,8 @@ static void drain(run_t *r, int final)
         batch_ent *tmp;
 
         for (i = 0; i < nr; i++) {
-            keel_ring *ring = r->rings[i].ring;
-            while (g_ncur < RUN_BATCH_MAX && keel_ring_pop(ring, &g_cur[g_ncur].rec)) {
+            trc_ring *ring = r->rings[i].ring;
+            while (g_ncur < RUN_BATCH_MAX && trc_ring_pop(ring, &g_cur[g_ncur].rec)) {
                 g_cur[g_ncur].ring = i;
                 g_cur[g_ncur].holds = 0;
                 g_cur[g_ncur].order = g_order++;
@@ -593,7 +593,7 @@ static void run_schedule(run_t *r, uint64_t elapsed_ns)
         ev_open(r, &j, "mark", elapsed_ns);
         jb_kstr(&j, "label", m->label);
         ev_close(&j);
-        trace_marker(KEEL_TRACE_CODE_MARK, "keel mark %s", m->label);
+        trace_marker(TRC_TRACE_CODE_MARK, "trace mark %s", m->label);
     }
     for (i = 0; i < r->sc->nfaults; i++) {
         const kst_fault *f = &r->sc->faults[i];
@@ -610,26 +610,26 @@ static void run_schedule(run_t *r, uint64_t elapsed_ns)
 
 static void faults_clear(void)
 {
-    keel_fault_table *t = g_agent.faults;
+    trc_fault_table *t = g_agent.faults;
     int i;
     __atomic_store_n(&t->run_active, 0, __ATOMIC_RELEASE);
-    for (i = 0; i < KEEL_FAULTS_MAX; i++)
-        __atomic_store_n(&t->faults[i].state, KEEL_FSTATE_FREE, __ATOMIC_RELEASE);
+    for (i = 0; i < TRC_FAULTS_MAX; i++)
+        __atomic_store_n(&t->faults[i].state, TRC_FSTATE_FREE, __ATOMIC_RELEASE);
     __atomic_store_n(&t->fault_count, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&t->observed_count, 0, __ATOMIC_RELEASE);
 }
 
 static void faults_arm(run_t *r)
 {
-    keel_fault_table *t = g_agent.faults;
+    trc_fault_table *t = g_agent.faults;
     size_t i;
     faults_clear();
     t->generation++;
     for (i = 0; i < r->sc->nfaults; i++) {
         t->faults[i] = r->fault_defs[i];
-        t->faults[i].state = KEEL_FSTATE_FREE;
+        t->faults[i].state = TRC_FSTATE_FREE;
         t->faults[i].at_mono_ns = r->t0 + (uint64_t)r->sc->faults[i].at_ms * 1000000u;
-        __atomic_store_n(&t->faults[i].state, KEEL_FSTATE_ARMED, __ATOMIC_RELEASE);
+        __atomic_store_n(&t->faults[i].state, TRC_FSTATE_ARMED, __ATOMIC_RELEASE);
     }
     __atomic_store_n(&t->fault_count, (uint32_t)r->sc->nfaults, __ATOMIC_RELEASE);
     /* The agent's own replay sender is an observed client. */
@@ -643,7 +643,7 @@ static int resolve_faults(run_t *r, char *err, size_t errlen)
     size_t i;
     for (i = 0; i < r->sc->nfaults; i++) {
         const kst_fault *f = &r->sc->faults[i];
-        keel_fault_entry *e = &r->fault_defs[i];
+        trc_fault_entry *e = &r->fault_defs[i];
         int svc = kidx_service(r->kidx, f->service);
         const kidx_msg_t *m = NULL;
         const kidx_pulse_t *p = NULL;
@@ -654,7 +654,7 @@ static int resolve_faults(run_t *r, char *err, size_t errlen)
         e->remaining = f->count == 0 ? -1 : (int64_t)f->count;
 
         if (strcmp(f->msg_id, "*") == 0) {
-            e->match = KEEL_MATCH_ANY;
+            e->match = TRC_MATCH_ANY;
         } else {
             if (svc < 0) {
                 snprintf(err, errlen, "fault %u: service '%s' is not in the loaded contracts",
@@ -663,10 +663,10 @@ static int resolve_faults(run_t *r, char *err, size_t errlen)
             }
             m = kidx_msg_by_id(r->kidx, svc, f->msg_id);
             if (m != NULL && !m->is_reply) {
-                e->match = KEEL_MATCH_MSG;
+                e->match = TRC_MATCH_MSG;
                 e->type_or_code = m->type;
             } else if ((p = kidx_pulse_by_id(r->kidx, svc, f->msg_id)) != NULL) {
-                e->match = KEEL_MATCH_PULSE;
+                e->match = TRC_MATCH_PULSE;
                 e->type_or_code = (uint32_t)p->code;
             } else {
                 snprintf(err, errlen, "fault %u: '%s' is not a request or pulse of %s",
@@ -675,21 +675,21 @@ static int resolve_faults(run_t *r, char *err, size_t errlen)
             }
         }
 
-        if (f->kind == KEEL_FAULT_DELAY)
+        if (f->kind == TRC_FAULT_DELAY)
             e->value_i = (int64_t)llround(f->value);
-        if (f->kind == KEEL_FAULT_CORRUPT) {
-            if (e->match == KEEL_MATCH_PULSE) {
+        if (f->kind == TRC_FAULT_CORRUPT) {
+            if (e->match == TRC_MATCH_PULSE) {
                 e->value_i = (int64_t)llround(f->value);      /* corrupts the pulse value */
             } else {
                 const kidx_field_t *fd = kidx_field(r->kidx, svc, f->msg_id, f->field);
-                if (fd == NULL || fd->ftype == KEEL_FT_NONE) {
+                if (fd == NULL || fd->ftype == TRC_FT_NONE) {
                     snprintf(err, errlen, "fault %u: %s has no field '%s'", (unsigned)i + 1,
                              f->msg_id, f->field);
                     return -1;
                 }
                 e->field_offset = fd->offset;
                 e->field_type = (uint32_t)fd->ftype;
-                if (fd->ftype == KEEL_FT_F32 || fd->ftype == KEEL_FT_F64)
+                if (fd->ftype == TRC_FT_F32 || fd->ftype == TRC_FT_F64)
                     e->value_f = f->value;
                 else
                     e->value_i = (int64_t)llround(f->value);
@@ -727,11 +727,11 @@ static void emit_run_start(run_t *r)
 
 static void emit_run_end(run_t *r, const char *reason)
 {
-    keel_checker_stats st;
+    trc_checker_stats st;
     jbuf j, lat;
     size_t i, k;
 
-    keel_checker_get_stats(r->checker, &st);
+    trc_checker_get_stats(r->checker, &st);
 
     /* max_latency_ns: {msg_id: ns} for every request that expects a reply. */
     jb_init(&lat);
@@ -752,7 +752,7 @@ static void emit_run_end(run_t *r, const char *reason)
             int64_t v;
             if (o->is_reply || strcmp(o->id, m->id) != 0)
                 continue;
-            v = keel_checker_max_latency(r->checker, r->kidx->svcs[o->svc].name, o->id);
+            v = trc_checker_max_latency(r->checker, r->kidx->svcs[o->svc].name, o->id);
             if (v > best)
                 best = v;
         }
@@ -761,7 +761,7 @@ static void emit_run_end(run_t *r, const char *reason)
     }
     jb_end(&lat);
 
-    ev_open(r, &j, "run_end", rel_ns(r, keel_mono_ns()));
+    ev_open(r, &j, "run_end", rel_ns(r, trc_mono_ns()));
     jb_kstr(&j, "reason", reason);
     jb_key(&j, "stats");
     jb_begin(&j);
@@ -805,7 +805,7 @@ static void teardown(run_t *r, const char *reason)
     pthread_mutex_lock(&r->lock);
     drain(r, 1);
     /* Final tick at the horizon, not "now": the components were stopped after it. */
-    keel_checker_tick(r->checker, checker_now(r, rel_ns(r, keel_mono_ns())));
+    trc_checker_tick(r->checker, checker_now(r, rel_ns(r, trc_mono_ns())));
     check_overflow(r);
     pthread_mutex_unlock(&r->lock);
 
@@ -813,7 +813,7 @@ static void teardown(run_t *r, const char *reason)
         long nbytes = trace_stop();
         jbuf j;
         pthread_mutex_lock(&r->lock);
-        ev_open(r, &j, "trace", rel_ns(r, keel_mono_ns()));
+        ev_open(r, &j, "trace", rel_ns(r, trc_mono_ns()));
         jb_kstr(&j, "state", "stopped");
         jb_kstr(&j, "path", r->trace_path);
         if (nbytes >= 0)
@@ -824,7 +824,7 @@ static void teardown(run_t *r, const char *reason)
     }
 
     pthread_mutex_lock(&r->lock);
-    trace_marker(KEEL_TRACE_CODE_RUN, "keel run %s end (%s)", r->run_id, reason);
+    trace_marker(TRC_TRACE_CODE_RUN, "trace run %s end (%s)", r->run_id, reason);
     emit_run_end(r, reason);
     pthread_mutex_unlock(&r->lock);
 
@@ -832,7 +832,7 @@ static void teardown(run_t *r, const char *reason)
     nr = __atomic_load_n(&r->nrings, __ATOMIC_ACQUIRE);
     for (i = 0; i < nr; i++)
         if (!r->rings[i].heap && r->rings[i].ring != NULL)
-            munmap(r->rings[i].ring, KEEL_RING_BYTES);
+            munmap(r->rings[i].ring, TRC_RING_BYTES);
     __atomic_store_n(&r->nrings, 0, __ATOMIC_RELEASE);
     agent_log("run %s finished (%s)", r->run_id, reason);
 }
@@ -840,7 +840,7 @@ static void teardown(run_t *r, const char *reason)
 static void *drain_main(void *arg)
 {
     run_t *r = (run_t *)arg;
-    uint64_t next = keel_mono_ns(), last_reap = 0;
+    uint64_t next = trc_mono_ns(), last_reap = 0;
     const uint64_t duration_ns = (uint64_t)r->sc->duration_ms * 1000000u;
     const char *reason = NULL;
 
@@ -848,8 +848,8 @@ static void *drain_main(void *arg)
         uint64_t now, elapsed;
 
         next += RUN_PERIOD_NS;
-        keel_sleep_until(next);
-        now = keel_mono_ns();
+        trc_sleep_until(next);
+        now = trc_mono_ns();
         if (now > next + 20u * RUN_PERIOD_NS)
             next = now;                      /* we were starved: do not try to catch up */
         elapsed = rel_ns(r, now);
@@ -871,7 +871,7 @@ static void *drain_main(void *arg)
             last_reap = now;
             spawn_reap(r, r->kids, r->nkids);
         }
-        keel_checker_tick(r->checker, checker_now(r, elapsed));
+        trc_checker_tick(r->checker, checker_now(r, elapsed));
         check_overflow(r);
         pthread_mutex_unlock(&r->lock);
     }
@@ -911,7 +911,7 @@ static void run_free(run_t *r)
 {
     if (r == NULL)
         return;
-    keel_checker_free(r->checker);
+    trc_checker_free(r->checker);
     free(r->internal);
     pthread_mutex_destroy(&r->lock);
     free(r);
@@ -946,12 +946,12 @@ int run_prepare(const char *run_id, run_t **out, char *err, size_t errlen)
     }
 
     r = (run_t *)calloc(1, sizeof *r);
-    if (r == NULL || posix_memalign(&mem, KEEL_CACHELINE, KEEL_RING_BYTES) != 0) {
+    if (r == NULL || posix_memalign(&mem, TRC_CACHELINE, TRC_RING_BYTES) != 0) {
         free(r);
         snprintf(err, errlen, "out of memory");
         return -1;
     }
-    r->internal = (keel_ring *)mem;
+    r->internal = (trc_ring *)mem;
     agent_strlcpy(r->run_id, run_id, sizeof r->run_id);
     r->sc = g_agent.scenario;
     r->contracts = g_agent.contracts;
@@ -962,7 +962,7 @@ int run_prepare(const char *run_id, run_t **out, char *err, size_t errlen)
     pthread_mutexattr_destroy(&ma);
 
     for (i = 0; i < r->sc->nstubs; i++) {
-        if (keel_contracts_find_service(r->contracts, r->sc->stubs[i]) < 0) {
+        if (trc_contracts_find_service(r->contracts, r->sc->stubs[i]) < 0) {
             snprintf(err, errlen, "stub %s: no loaded contract describes this service",
                      r->sc->stubs[i]);
             goto bad;
@@ -977,14 +977,14 @@ int run_prepare(const char *run_id, run_t **out, char *err, size_t errlen)
         any_observe |= l->observe;
     }
     if (any_observe && access(g_agent.shim_path, R_OK) != 0) {
-        snprintf(err, errlen, "libkeel-shim.so not found at %s (use keel-agent -d <dir>)",
+        snprintf(err, errlen, "libtrace-shim.so not found at %s (use trace-agent -d <dir>)",
                  g_agent.shim_path);
         goto bad;
     }
     if (resolve_faults(r, err, errlen) != 0)
         goto bad;
 
-    r->checker = keel_checker_new(r->contracts, 1, on_engine_event, r);
+    r->checker = trc_checker_new(r->contracts, 1, on_engine_event, r);
     if (r->checker == NULL) {
         snprintf(err, errlen, "out of memory (checker)");
         goto bad;
@@ -1024,17 +1024,17 @@ void run_launch(run_t *r)
     g_ncur = 0;
     g_order = 0;
 
-    r->t0 = keel_mono_ns();
-    keel_ring_init(r->internal, (int32_t)g_agent.pid, "keel-agent");
+    r->t0 = trc_mono_ns();
+    trc_ring_init(r->internal, (int32_t)g_agent.pid, "trace-agent");
     r->rings[0].ring = r->internal;
     r->rings[0].pid = (int32_t)g_agent.pid;
     r->rings[0].heap = 1;
-    agent_strlcpy(r->rings[0].comp, "keel-agent", sizeof r->rings[0].comp);
+    agent_strlcpy(r->rings[0].comp, "trace-agent", sizeof r->rings[0].comp);
     __atomic_store_n(&r->nrings, 1, __ATOMIC_RELEASE);
 
     pthread_mutex_lock(&r->lock);
     emit_run_start(r);
-    trace_marker(KEEL_TRACE_CODE_RUN, "keel run %s start: %s", r->run_id, r->sc->name);
+    trace_marker(TRC_TRACE_CODE_RUN, "trace run %s start: %s", r->run_id, r->sc->name);
     r->launched = 1;
     pthread_mutex_unlock(&r->lock);
     agent_log("run %s: scenario %s, %u ms", r->run_id, r->sc->name,
@@ -1048,7 +1048,7 @@ void run_launch(run_t *r)
             jbuf j;
             r->tracing = 1;
             pthread_mutex_lock(&r->lock);
-            ev_open(r, &j, "trace", rel_ns(r, keel_mono_ns()));
+            ev_open(r, &j, "trace", rel_ns(r, trc_mono_ns()));
             jb_kstr(&j, "state", "started");
             jb_kstr(&j, "path", r->trace_path);
             ev_close(&j);
@@ -1147,18 +1147,18 @@ char *run_status_json(void)
     if (g_run != NULL && !g_run->finished) {
         jb_kstr(&j, "state", g_run->stop || g_run->ending ? "stopping" : "running");
         jb_kstr(&j, "run_id", g_run->run_id);
-        jb_kuint(&j, "elapsed_ms", rel_ns(g_run, keel_mono_ns()) / 1000000u);
+        jb_kuint(&j, "elapsed_ms", rel_ns(g_run, trc_mono_ns()) / 1000000u);
         jb_kuint(&j, "components", g_run->nkids);
         jb_kuint(&j, "rings", __atomic_load_n(&g_run->nrings, __ATOMIC_ACQUIRE));
     } else {
         jb_kstr(&j, "state", g_agent.contracts && g_agent.scenario ? "ready" : "idle");
     }
-    jb_kuint(&j, "contracts", g_agent.contracts ? keel_contracts_service_count(g_agent.contracts) : 0);
+    jb_kuint(&j, "contracts", g_agent.contracts ? trc_contracts_service_count(g_agent.contracts) : 0);
     if (g_agent.scenario != NULL)
         jb_kstr(&j, "scenario", g_agent.scenario->name);
     else
         jb_knull(&j, "scenario");
-    jb_kuint(&j, "uptime_s", (keel_mono_ns() - g_agent.start_ns) / 1000000000u);
+    jb_kuint(&j, "uptime_s", (trc_mono_ns() - g_agent.start_ns) / 1000000000u);
     jb_end(&j);
     pthread_mutex_unlock(&g_run_lock);
     out = j.oom ? NULL : j.buf;
@@ -1167,21 +1167,21 @@ char *run_status_json(void)
     return out;
 }
 
-int run_register(const keel_reg_msg *msg_in)
+int run_register(const trc_reg_msg *msg_in)
 {
-    keel_reg_msg msg = *msg_in;
+    trc_reg_msg msg = *msg_in;
     run_t *r;
     int status = 0, fd;
     void *p;
     uint32_t n;
     run_proc *proc;
-    keel_fault_table *t = g_agent.faults;
+    trc_fault_table *t = g_agent.faults;
 
     msg.comp[sizeof msg.comp - 1] = '\0';
     msg.ring_name[sizeof msg.ring_name - 1] = '\0';
-    if (msg.version != KEEL_REG_VERSION || msg.ring_bytes != KEEL_RING_BYTES)
-        return EPROTO;                       /* shim built from a different keel_ring.h */
-    if (strncmp(msg.ring_name, "/keel_ring_", 11) != 0)
+    if (msg.version != TRC_REG_VERSION || msg.ring_bytes != TRC_RING_BYTES)
+        return EPROTO;                       /* shim built from a different trc_ring.h */
+    if (strncmp(msg.ring_name, TRC_RING_NAME_PREFIX, sizeof TRC_RING_NAME_PREFIX - 1) != 0)
         return EINVAL;
 
     pthread_mutex_lock(&g_run_lock);
@@ -1201,21 +1201,21 @@ int run_register(const keel_reg_msg *msg_in)
         status = errno;
         goto out;
     }
-    p = mmap(NULL, KEEL_RING_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    p = mmap(NULL, TRC_RING_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (p == MAP_FAILED) {
         status = errno;
         goto out;
     }
-    if (!keel_ring_valid((const keel_ring *)p) || ((const keel_ring *)p)->pid != msg.pid) {
-        munmap(p, KEEL_RING_BYTES);
+    if (!trc_ring_valid((const trc_ring *)p) || ((const trc_ring *)p)->pid != msg.pid) {
+        munmap(p, TRC_RING_BYTES);
         status = EINVAL;
         goto out;
     }
     /* The mapping keeps the object alive; unlinking now means nothing can leak. */
     shm_unlink(msg.ring_name);
 
-    r->rings[n].ring = (keel_ring *)p;
+    r->rings[n].ring = (trc_ring *)p;
     r->rings[n].pid = msg.pid;
     r->rings[n].heap = 0;
     r->rings[n].overflow_seen = 0;
@@ -1228,11 +1228,11 @@ int run_register(const keel_reg_msg *msg_in)
 
     /* Publish the pid before replying so servers stop double-recording it. */
     n = __atomic_load_n(&t->observed_count, __ATOMIC_ACQUIRE);
-    if (n < KEEL_OBSERVED_MAX) {
+    if (n < TRC_OBSERVED_MAX) {
         __atomic_store_n(&t->observed_pids[n], msg.pid, __ATOMIC_RELAXED);
         __atomic_store_n(&t->observed_count, n + 1, __ATOMIC_RELEASE);
     }
-    run_log(r, "info", "observing %s (pid %d) through libkeel-shim", msg.comp, (int)msg.pid);
+    run_log(r, "info", "observing %s (pid %d) through libtrace-shim", msg.comp, (int)msg.pid);
 out:
     pthread_mutex_unlock(&r->lock);
     pthread_mutex_unlock(&g_run_lock);

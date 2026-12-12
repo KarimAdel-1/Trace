@@ -1,7 +1,7 @@
 /*
  * kidx.c - a small, read-only index over KCT text.
  *
- * libkeel-engine is the authority on KCT (it validates and checks); its frozen API does
+ * libtrace-engine is the authority on KCT (it validates and checks); its frozen API does
  * not expose message types or field layouts, which the agent needs to arm faults
  * (MSG_ID -> u16 type, field -> offset/type for `corrupt`, pulse id -> code) and to
  * report per-message latency stats. This index is built only from text the engine has
@@ -55,7 +55,7 @@ int kidx_build(const char *text, size_t len, kct_index *ix)
         }
         memcpy(line, text + start, n);
         line[n] = '\0';
-        nt = keel_tokenize(line, t, KIDX_MAX_TOKENS);
+        nt = trc_tokenize(line, t, KIDX_MAX_TOKENS);
         if (nt <= 0)
             continue;
         if (nt > KIDX_MAX_TOKENS)
@@ -83,7 +83,7 @@ int kidx_build(const char *text, size_t len, kct_index *ix)
             m->svc = svc;
             agent_strlcpy(m->id, t[1], sizeof m->id);
             m->is_reply = t[0][0] == 'r';
-            if (strcmp(t[2], "type") == 0 && keel_parse_number(t[3], &v) == 0)
+            if (strcmp(t[2], "type") == 0 && trc_parse_number(t[3], &v) == 0)
                 m->type = (uint16_t)v;
             for (i = 4; i < nt; i++) {
                 if (strcmp(t[i], "reply") == 0 && i + 1 < nt) {
@@ -91,7 +91,7 @@ int kidx_build(const char *text, size_t len, kct_index *ix)
                     agent_strlcpy(m->reply, t[i + 1], sizeof m->reply);
                 } else if (strcmp(t[i], "size") == 0 && i + 2 < nt) {
                     double lo, hi;
-                    if (keel_parse_number(t[i + 1], &lo) == 0 && keel_parse_number(t[i + 2], &hi) == 0 &&
+                    if (trc_parse_number(t[i + 1], &lo) == 0 && trc_parse_number(t[i + 2], &hi) == 0 &&
                         lo >= 0 && hi >= lo) {
                         m->size_min = (uint32_t)lo;
                         m->size_max = (uint32_t)hi;
@@ -108,8 +108,8 @@ int kidx_build(const char *text, size_t len, kct_index *ix)
             f->svc = svc;
             agent_strlcpy(f->msg, t[1], sizeof f->msg);
             agent_strlcpy(f->name, t[2], sizeof f->name);
-            f->ftype = keel_ft_from_name(t[3]);
-            if (keel_parse_number(t[4], &v) == 0 && v >= 0)
+            f->ftype = trc_ft_from_name(t[3]);
+            if (trc_parse_number(t[4], &v) == 0 && v >= 0)
                 f->offset = (uint32_t)v;
             ix->nfields++;
         } else if (strcmp(t[0], "pulse") == 0 && nt >= 4) {
@@ -120,7 +120,7 @@ int kidx_build(const char *text, size_t len, kct_index *ix)
             memset(p, 0, sizeof *p);
             p->svc = svc;
             agent_strlcpy(p->id, t[1], sizeof p->id);
-            if (strcmp(t[2], "code") == 0 && keel_parse_number(t[3], &v) == 0)
+            if (strcmp(t[2], "code") == 0 && trc_parse_number(t[3], &v) == 0)
                 p->code = (int)v;
             ix->npulses++;
         }

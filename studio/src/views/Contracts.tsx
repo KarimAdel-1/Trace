@@ -312,7 +312,7 @@ function ProtocolTab({ model }: { model: ContractModel }) {
     return (
       <EmptyState title="No protocol declared">
         Without a <code>protocol:</code> section any message order is legal. Add <code>initial</code> and
-        <code> transitions</code> to have Keel flag out-of-order messages as <code>protocol.order</code>.
+        <code> transitions</code> to have Trace flag out-of-order messages as <code>protocol.order</code>.
       </EmptyState>
     );
   }
@@ -469,7 +469,7 @@ function AiDraftDialog({ onClose, onUse }: { onClose: () => void; onUse: (yaml: 
       {!draft ? (
         <>
           <div className="callout callout-ai"><Sparkles size={14} />
-            <span>{status?.ai_model ?? 'Claude'} drafts YAML from your requirements and/or a C header. The host compiler checks the draft and
+            <span>{status?.ai_model ?? 'The model'} drafts YAML from your requirements and/or a C header. The host compiler checks the draft and
               the model gets up to two attempts to fix compile errors. Nothing is saved until you save it.</span>
           </div>
           <div className="field">

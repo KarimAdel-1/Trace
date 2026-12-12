@@ -4,8 +4,8 @@
  * A regression scenario can drop a component and replay the exact messages it sent in a
  * failing run. This thread name_open()s each target service and MsgSend()s every payload
  * at its recorded offset from run start (absolute CLOCK_MONOTONIC schedule, so jitter does
- * not accumulate). It is observed like any client (component "keel-replay") and honours
- * armed faults exactly as libkeel-shim does, so "same input, same faults" holds.
+ * not accumulate). It is observed like any client (component "trace-replay") and honours
+ * armed faults exactly as libtrace-shim does, so "same input, same faults" holds.
  *
  * Every send is bounded with TimerTimeout() so a dead or wedged server can never hold up
  * teardown.
@@ -23,7 +23,7 @@
 
 #include "agent.h"
 
-#define REPLAY_COMP          "keel-replay"
+#define REPLAY_COMP          "trace-replay"
 #define REPLAY_MAX_SERVICES  16
 #define REPLAY_REPLY_MAX     4096
 #define REPLAY_TIMEOUT_NS    2000000000ull
@@ -36,7 +36,7 @@ static struct {
     run_t              *run;
     const kst_scenario *sc;
     int                 prio;
-    struct { char service[KEEL_SERVICE_MAX]; int coid; int32_t server_pid; } conn[REPLAY_MAX_SERVICES];
+    struct { char service[TRC_SERVICE_MAX]; int coid; int32_t server_pid; } conn[REPLAY_MAX_SERVICES];
     int                 nconn;
 } g_rp;
 
@@ -46,7 +46,7 @@ static int32_t self_prio(void)
     int policy;
     if (pthread_getschedparam(pthread_self(), &policy, &sp) != 0)
         return -1;
-#if defined(__QNX__) && !defined(KEEL_COMPAT_SYNTAX_ONLY)
+#if defined(__QNX__) && !defined(TRC_COMPAT_SYNTAX_ONLY)
     return (int32_t)sp.sched_curpriority;    /* what MsgSend transmits, as in the shim */
 #else
     return (int32_t)sp.sched_priority;
@@ -56,13 +56,13 @@ static int32_t self_prio(void)
 static void record(uint32_t kind, uint64_t t, uint64_t corr, const char *service,
                    int32_t server_pid, int32_t status, int aux, const void *data, size_t len)
 {
-    keel_ring *ring = run_internal_ring(g_rp.run);
+    trc_ring *ring = run_internal_ring(g_rp.run);
     uint64_t pos;
-    keel_ring_record *r = keel_ring_reserve(ring, &pos);
-    size_t cap = len < KEEL_RING_PAYLOAD_MAX ? len : KEEL_RING_PAYLOAD_MAX;
+    trc_ring_record *r = trc_ring_reserve(ring, &pos);
+    size_t cap = len < TRC_RING_PAYLOAD_MAX ? len : TRC_RING_PAYLOAD_MAX;
     if (r == NULL)
         return;
-    memset(r, 0, offsetof(keel_ring_record, payload));
+    memset(r, 0, offsetof(trc_ring_record, payload));
     r->kind = kind;
     r->t_mono_ns = t;
     r->corr = corr;
@@ -80,7 +80,7 @@ static void record(uint32_t kind, uint64_t t, uint64_t corr, const char *service
         memcpy(r->payload, data, cap);
     r->size = (uint32_t)len;
     r->captured = (uint32_t)cap;
-    keel_ring_commit(ring, pos);
+    trc_ring_commit(ring, pos);
 }
 
 static int conn_for(const char *service, int32_t *server_pid)
@@ -97,13 +97,13 @@ static int conn_for(const char *service, int32_t *server_pid)
     if (g_rp.nconn == REPLAY_MAX_SERVICES)
         return -1;
     /* The server may still be starting: retry for up to a second. */
-    deadline = keel_mono_ns() + 1000000000ull;
-    while ((coid = name_open(service, 0)) == -1 && !g_rp.stop && keel_mono_ns() < deadline)
-        keel_sleep_until(keel_mono_ns() + 20000000ull);
+    deadline = trc_mono_ns() + 1000000000ull;
+    while ((coid = name_open(service, 0)) == -1 && !g_rp.stop && trc_mono_ns() < deadline)
+        trc_sleep_until(trc_mono_ns() + 20000000ull);
     if (coid == -1)
         return -1;
     *server_pid = ConnectServerInfo(0, coid, &si) == coid ? (int32_t)si.pid : -1;
-    agent_strlcpy(g_rp.conn[g_rp.nconn].service, service, KEEL_SERVICE_MAX);
+    agent_strlcpy(g_rp.conn[g_rp.nconn].service, service, TRC_SERVICE_MAX);
     g_rp.conn[g_rp.nconn].coid = coid;
     g_rp.conn[g_rp.nconn].server_pid = *server_pid;
     g_rp.nconn++;
@@ -115,7 +115,7 @@ static int conn_for(const char *service, int32_t *server_pid)
  * (an observed server or stub reports the exact length). */
 static size_t reply_buffer_size(const char *service, const unsigned char *msg, size_t len)
 {
-    size_t cap = len >= 2 ? kidx_reply_capacity(&g_agent.kidx, service, keel_read_u16le(msg)) : 0;
+    size_t cap = len >= 2 ? kidx_reply_capacity(&g_agent.kidx, service, trc_read_u16le(msg)) : 0;
     return cap > 0 && cap <= REPLAY_REPLY_MAX ? cap : REPLAY_REPLY_MAX;
 }
 
@@ -130,9 +130,9 @@ static void exchange(int coid, const char *service, int32_t server_pid, uint64_t
     TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &timeout, NULL);
     rc = MsgSend(coid, msg, len, reply, rcap);
     if (rc == -1)
-        record(KEEL_REC_ERROR, keel_mono_ns(), corr, service, server_pid, -errno, 0, NULL, 0);
+        record(TRC_REC_ERROR, trc_mono_ns(), corr, service, server_pid, -errno, 0, NULL, 0);
     else
-        record(KEEL_REC_REPLY, keel_mono_ns(), corr, service, server_pid, (int32_t)rc, 0,
+        record(TRC_REC_REPLY, trc_mono_ns(), corr, service, server_pid, (int32_t)rc, 0,
                reply, rcap);
 }
 
@@ -140,7 +140,7 @@ static void send_one(int coid, const char *service, int32_t server_pid,
                      const unsigned char *msg, size_t len)
 {
     uint64_t corr = run_next_corr();
-    record(KEEL_REC_SEND, keel_mono_ns(), corr, service, server_pid, 0, 0, msg, len);
+    record(TRC_REC_SEND, trc_mono_ns(), corr, service, server_pid, 0, 0, msg, len);
     exchange(coid, service, server_pid, corr, msg, len);
 }
 
@@ -153,14 +153,14 @@ static void *replay_main(void *arg)
     for (i = 0; i < g_rp.sc->nsends && !g_rp.stop; i++) {
         const kst_send *sd = &g_rp.sc->sends[i];
         uint64_t when = t0 + sd->at_us * 1000u;
-        keel_fault_plan plan;
+        trc_fault_plan plan;
         unsigned char buf[KST_SEND_MAX];
         int32_t server_pid = -1;
         int coid, k;
         uint64_t corr, now;
 
-        while (!g_rp.stop && (now = keel_mono_ns()) < when)
-            keel_sleep_until(when - now > REPLAY_SLICE_NS ? now + REPLAY_SLICE_NS : when);
+        while (!g_rp.stop && (now = trc_mono_ns()) < when)
+            trc_sleep_until(when - now > REPLAY_SLICE_NS ? now + REPLAY_SLICE_NS : when);
         if (g_rp.stop)
             break;
 
@@ -172,22 +172,22 @@ static void *replay_main(void *arg)
         }
 
         memcpy(buf, sd->payload, sd->len);
-        now = keel_mono_ns();
-        keel_faults_plan(g_agent.faults, sd->service, 0,
-                         sd->len >= 2 ? keel_read_u16le(buf) : 0, now, &plan);
+        now = trc_mono_ns();
+        trc_faults_plan(g_agent.faults, sd->service, 0,
+                         sd->len >= 2 ? trc_read_u16le(buf) : 0, now, &plan);
         corr = run_next_corr();
         for (k = 0; k < plan.napplied; k++)
-            record(KEEL_REC_FAULT, now, corr, sd->service, server_pid, 0, plan.applied[k],
+            record(TRC_REC_FAULT, now, corr, sd->service, server_pid, 0, plan.applied[k],
                    NULL, 0);
         for (k = 0; k < plan.ncorrupt; k++)
-            keel_fault_corrupt(&g_agent.faults->faults[plan.corrupt[k]], buf, sd->len);
+            trc_fault_corrupt(&g_agent.faults->faults[plan.corrupt[k]], buf, sd->len);
 
         /* The SEND is stamped before any injected delay, as in the shim. */
-        record(KEEL_REC_SEND, now, corr, sd->service, server_pid, 0, 0, buf, sd->len);
+        record(TRC_REC_SEND, now, corr, sd->service, server_pid, 0, 0, buf, sd->len);
         if (plan.delay_ns > 0)
-            keel_sleep_until(now + plan.delay_ns);
+            trc_sleep_until(now + plan.delay_ns);
         if (plan.drop)
-            record(KEEL_REC_ERROR, keel_mono_ns(), corr, sd->service, server_pid, -ETIMEDOUT,
+            record(TRC_REC_ERROR, trc_mono_ns(), corr, sd->service, server_pid, -ETIMEDOUT,
                    0, NULL, 0);
         else
             exchange(coid, sd->service, server_pid, corr, buf, sd->len);

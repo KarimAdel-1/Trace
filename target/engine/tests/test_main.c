@@ -1,5 +1,5 @@
 /*
- * test_main.c - runs every libkeel-engine test suite. Exit 0 iff all checks pass.
+ * test_main.c - runs every libtrace-engine test suite. Exit 0 iff all checks pass.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

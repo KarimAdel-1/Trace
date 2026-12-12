@@ -52,7 +52,7 @@ export function useTheme(): [Theme, () => void] {
   // Only an explicit toggle is remembered; until then the page follows the OS preference.
   const toggle = () => setTheme((t) => {
     const next = t === 'dark' ? 'light' : 'dark';
-    try { localStorage.setItem('keel.theme', next); } catch { /* private mode */ }
+    try { localStorage.setItem('trace.theme', next); } catch { /* private mode */ }
     return next;
   });
   return [theme, toggle];

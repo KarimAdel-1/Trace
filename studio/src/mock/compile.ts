@@ -1,7 +1,7 @@
 /*
  * In-browser contract compiler for mock mode only. Mirrors the host compiler's rules from
  * PROTOCOL.md section 1 closely enough to review the editor experience offline. The real
- * compiler is keel.contracts (Python); with a backend the Studio always uses POST /api/contracts/compile.
+ * compiler is trace_qnx.contracts (Python); with a backend the Studio always uses POST /api/contracts/compile.
  */
 import { LineCounter, parseDocument, type Node as YamlNode } from 'yaml';
 import type {

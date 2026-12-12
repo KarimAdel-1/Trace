@@ -1,5 +1,5 @@
 /*
- * Keel protocol types, mirroring docs/PROTOCOL.md exactly.
+ * Trace protocol types, mirroring docs/PROTOCOL.md exactly.
  *  - Section 5: evidence events (JSON Lines from agent or simulator, relayed by the host over SSE)
  *  - Section 6: host HTTP API payloads
  *  - Section 1: the parsed contract model returned by the host compiler
@@ -198,7 +198,7 @@ export interface RunEndEvent extends EventBase {
   stats: RunStats;
 }
 
-export type KeelEvent =
+export type StreamEvent =
   | RunStartEvent | ComponentEvent | MsgEvent | ReplyEvent | PulseEvent | ViolationEvent
   | FaultEvent | StubReplyEvent | MarkEvent | TraceEvent | LogEvent | RunEndEvent;
 
@@ -379,7 +379,7 @@ export interface Verdict {
 
 export interface RunDetail {
   run: RunSummary;
-  events: KeelEvent[];
+  events: StreamEvent[];
   verdict: Verdict | null;
   /** the run is still executing on the host (verdict, if any, is provisional) */
   active?: boolean;

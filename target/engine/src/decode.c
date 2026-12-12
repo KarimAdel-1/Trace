@@ -16,9 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "keel_internal.h"
+#include "trc_internal.h"
 
-#define KEEL_FLT_MAX 3.40282346638528859811704183484516925e+38
+#define TRC_FLT_MAX 3.40282346638528859811704183484516925e+38
 
 static const size_t kft_widths[KFT_COUNT] = { 1, 2, 4, 8, 1, 2, 4, 8, 4, 8 };
 static const char *const kft_names[KFT_COUNT] = {
@@ -41,7 +41,7 @@ int kft_from_name(const char *s)
 
 /* ---------------------------------------------------------------- bounded strings */
 
-size_t keel_strnlen(const char *s, size_t max)
+size_t trc_strnlen(const char *s, size_t max)
 {
     size_t n = 0;
     if (s == NULL)
@@ -51,12 +51,12 @@ size_t keel_strnlen(const char *s, size_t max)
     return n;
 }
 
-void keel_strlcpy(char *dst, const char *src, size_t cap)
+void trc_strlcpy(char *dst, const char *src, size_t cap)
 {
     size_t n;
     if (cap == 0)
         return;
-    n = keel_strnlen(src, cap - 1);
+    n = trc_strnlen(src, cap - 1);
     if (n > 0)
         memcpy(dst, src, n);
     dst[n] = '\0';
@@ -102,9 +102,9 @@ static double round_f32(double d)
 {
     if (isnan(d))
         return d;
-    if (d > KEEL_FLT_MAX)
+    if (d > TRC_FLT_MAX)
         return HUGE_VAL;
-    if (d < -KEEL_FLT_MAX)
+    if (d < -TRC_FLT_MAX)
         return -HUGE_VAL;
     return (double)(float)d;
 }
@@ -245,7 +245,7 @@ int kval_fits(kval v, kft t)
         double d = kval_as_double(v);
         if (!isfinite(d))
             return 0;
-        return t == KFT_F64 || fabs(d) <= KEEL_FLT_MAX;
+        return t == KFT_F64 || fabs(d) <= TRC_FLT_MAX;
     }
     if (v.kind == KV_FLOAT)
         return 0;
@@ -284,7 +284,7 @@ static void fix_decimal_point(char *s)
             *s = '.';
 }
 
-size_t keel_format_double(double d, char *buf, size_t cap)
+size_t trc_format_double(double d, char *buf, size_t cap)
 {
     char tmp[40];
     int prec;
@@ -296,7 +296,7 @@ size_t keel_format_double(double d, char *buf, size_t cap)
         if (strtod(tmp, NULL) == d)
             break;
     }
-    keel_strlcpy(buf, tmp, cap);
+    trc_strlcpy(buf, tmp, cap);
     return strlen(tmp);
 }
 
@@ -312,7 +312,7 @@ static size_t format_f32(double d, char *buf, size_t cap)
         if (round_f32(strtod(tmp, NULL)) == d)
             break;
     }
-    keel_strlcpy(buf, tmp, cap);
+    trc_strlcpy(buf, tmp, cap);
     return strlen(tmp);
 }
 
@@ -335,18 +335,18 @@ size_t kval_format(kval v, kft t, char *buf, size_t cap)
         } else if (t == KFT_F32 && round_f32(v.f) == v.f) {
             format_f32(v.f, tmp, sizeof tmp);
         } else {
-            keel_format_double(v.f, tmp, sizeof tmp);
+            trc_format_double(v.f, tmp, sizeof tmp);
         }
         break;
     }
-    keel_strlcpy(buf, tmp, cap);
+    trc_strlcpy(buf, tmp, cap);
     return strlen(tmp);
 }
 
-void kval_to_decoded(kval v, const char *name, keel_decoded_field *out)
+void kval_to_decoded(kval v, const char *name, trc_decoded_field *out)
 {
     memset(out, 0, sizeof *out);
-    keel_strlcpy(out->name, name, sizeof out->name);
+    trc_strlcpy(out->name, name, sizeof out->name);
     switch (v.kind) {
     case KV_INT:
         out->i = v.i;

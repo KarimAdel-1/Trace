@@ -78,7 +78,7 @@ export function RunsPage() {
           : list.length === 0 ? (
             <EmptyState icon={<History size={18} />} title="No runs recorded yet"
               action={<a className="btn btn-primary btn-sm" href="#/run"><Play size={13} /> Start a run</a>}>
-              Runs started from the Studio or with <code>keel run</code> appear here.
+              Runs started from the Studio or with <code>trace run</code> appear here.
             </EmptyState>
           ) : filtered.length === 0 ? (
             <EmptyState icon={<Search size={18} />} title="No runs match the filter" />

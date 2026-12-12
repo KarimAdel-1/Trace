@@ -2,7 +2,7 @@
 # Served by the `brake_ctrl` process; fusion is the only client.
 contract: brake_ctrl
 version: 1
-service: keel_demo/brake_ctrl
+service: trace_demo/brake_ctrl
 description: Brake controller command interface
 messages:
   - id: BRAKE_INIT                # must be the first message a client sends
@@ -29,7 +29,7 @@ replies:
     fields:
       - {name: status, offset: 2, type: u16, oneof: [0, 1]}   # 0 = applied, 1 = rejected
       - {name: seq,    offset: 4, type: u32}
-    stub: {status: 0, seq: "$request.seq"}   # what `stubs: [keel_demo/brake_ctrl]` replies
+    stub: {status: 0, seq: "$request.seq"}   # what `stubs: [trace_demo/brake_ctrl]` replies
 protocol:
   initial: idle
   transitions:

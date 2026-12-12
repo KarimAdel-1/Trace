@@ -2,7 +2,7 @@
 # Served by the `fusion` process. `radar` sends RADAR_FRAME at 50 Hz and a SENSOR_TICK pulse at 100 Hz.
 contract: radar_fusion
 version: 1
-service: keel_demo/fusion
+service: trace_demo/fusion
 description: Radar frames and sensor tick into sensor fusion
 messages:
   - id: RADAR_FRAME

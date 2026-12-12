@@ -8,13 +8,13 @@ import urllib.request
 
 import pytest
 
-from keel.client import AgentClient, AgentError
-from keel.runner import RunError, execute_run
+from trace_qnx.client import AgentClient, AgentError
+from trace_qnx.runner import RunError, execute_run
 
 
 @pytest.fixture(autouse=True)
 def fast_sim(monkeypatch):
-    monkeypatch.setenv("KEEL_SIM_SPEED", "100")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "100")
 
 
 # ----------------------------------------------------------------------------- client
@@ -26,7 +26,7 @@ def test_client_full_session(fake_agent, ack_first):
     client = AgentClient("127.0.0.1", agent.port, timeout=5)
     try:
         info = client.hello()
-        assert info["agent"] == "keel-agent" and info["os"] == "QNX"
+        assert info["agent"] == "trace-agent" and info["os"] == "QNX"
         client.load("kct 1\n")
         client.scenario("kst 1\nname x\nend\n")
         client.run("run-1")
@@ -101,7 +101,7 @@ def test_sim_scenarios_tell_the_demo_story(example_ws):
 
 
 def test_regression_of_a_failing_run_fails_again(example_ws):
-    from keel.regress import make_regression
+    from trace_qnx.regress import make_regression
     run_id = execute_run(example_ws, "priority_inversion", "sim")
     run = example_ws.store.get_run(run_id)
     name, text = make_regression(run, example_ws.store.get_events(run_id), run["scenario_yaml"])
@@ -111,7 +111,7 @@ def test_regression_of_a_failing_run_fails_again(example_ws):
 
 
 def test_stop_event_ends_a_sim_run_early(example_ws, monkeypatch):
-    monkeypatch.setenv("KEEL_SIM_SPEED", "1")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "1")
     stop = threading.Event()
     seen = []
 
@@ -129,7 +129,7 @@ def test_stop_event_ends_a_sim_run_early(example_ws, monkeypatch):
 
 @pytest.fixture
 def server(example_ws):
-    from keel.server.app import make_server
+    from trace_qnx.server.app import make_server
     httpd = make_server(str(example_ws.root), port=0)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()

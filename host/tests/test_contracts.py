@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from keel.contracts import compile_yaml, fmt_number, fmt_type, render_kct
+from trace_qnx.contracts import compile_yaml, fmt_number, fmt_type, render_kct
 
 # A clean contract; tests mutate one line at a time. Line numbers are 1-based and noted where used.
 GOOD = """\
@@ -252,7 +252,7 @@ def test_protocol_is_optional_and_any_order_is_legal():
 def test_example_contracts_match_architecture_section_5(example_ws):
     fusion = example_ws.contract("radar_fusion").result.model
     brake = example_ws.contract("brake_ctrl").result.model
-    assert fusion["service"] == "keel_demo/fusion" and brake["service"] == "keel_demo/brake_ctrl"
+    assert fusion["service"] == "trace_demo/fusion" and brake["service"] == "trace_demo/brake_ctrl"
     rf = fusion["messages"][0]
     assert (rf["id"], rf["type"], rf["size_min"], rf["reply"], rf["reply_within_us"]) == \
         ("RADAR_FRAME", 0x1001, 16, "RADAR_ACK", 2000)

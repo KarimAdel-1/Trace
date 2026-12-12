@@ -1,8 +1,8 @@
 /*
  * fusion - brake-by-wire demo sensor-fusion server. FOR DEMONSTRATION ONLY.
  *
- * Server for keel_demo/fusion: receives RADAR_FRAME (replies RADAR_ACK immediately) and
- * SENSOR_TICK pulses. Client of keel_demo/brake_ctrl: sends BRAKE_INIT once, then one
+ * Server for trace_demo/fusion: receives RADAR_FRAME (replies RADAR_ACK immediately) and
+ * SENSOR_TICK pulses. Client of trace_demo/brake_ctrl: sends BRAKE_INIT once, then one
  * BRAKE_REQ per sensor tick with the deceleration needed to stop before the obstacle.
  *
  * Two threads, because QNX priority inheritance matters here:
@@ -11,7 +11,8 @@
  *  - The control thread runs at a fixed priority chosen with -p. It is the one that
  *    MsgSend()s BRAKE_REQ, so -p is exactly the priority brake_ctrl's receive thread
  *    inherits while it handles the request. With -p 10 and cpu_hog at 30, brake_ctrl is
- *    preempted mid-request and BRAKE_ACK misses its 5 ms deadline; -p 40 fixes it.
+ *    preempted mid-request and BRAKE_ACK misses its 5 ms deadline. -p 40 overshoots: brake
+ *    work then starves the radar path (35). -p 32, between the two, meets every deadline.
  *
  *   fusion [-p prio] [--clamp-bug] [--skip-init] [-v]
  *     -p prio       control-thread priority (default 20)

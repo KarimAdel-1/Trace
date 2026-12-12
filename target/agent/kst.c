@@ -22,7 +22,7 @@
 
 /* ------------------------------------------------------------------ lexer helpers */
 
-int keel_tokenize(char *line, char **tok, int max)
+int trc_tokenize(char *line, char **tok, int max)
 {
     int n = 0;
     char *p = line;
@@ -43,7 +43,7 @@ int keel_tokenize(char *line, char **tok, int max)
     return n;
 }
 
-int keel_parse_number(const char *s, double *out)
+int trc_parse_number(const char *s, double *out)
 {
     char *end = NULL;
     double v;
@@ -63,7 +63,7 @@ int keel_parse_number(const char *s, double *out)
     return 0;
 }
 
-int keel_parse_u64(const char *s, uint64_t *out)
+int trc_parse_u64(const char *s, uint64_t *out)
 {
     char *end = NULL;
     unsigned long long v;
@@ -106,10 +106,10 @@ int agent_valid_run_id(const char *s)
 /* ------------------------------------------------------------------ parser */
 
 static const struct { const char *name; int kind; } fault_kinds[] = {
-    { "delay_us", KEEL_FAULT_DELAY },
-    { "drop", KEEL_FAULT_DROP },
-    { "corrupt", KEEL_FAULT_CORRUPT },
-    { "duplicate", KEEL_FAULT_DUPLICATE },
+    { "delay_us", TRC_FAULT_DELAY },
+    { "drop", TRC_FAULT_DROP },
+    { "corrupt", TRC_FAULT_CORRUPT },
+    { "duplicate", TRC_FAULT_DUPLICATE },
 };
 
 const char *kst_fault_kind_name(int kind)
@@ -150,7 +150,7 @@ static int copy_checked(kst_ctx *c, char *dst, size_t cap, const char *src, cons
 static int parse_u32(kst_ctx *c, const char *s, uint32_t *out, const char *what)
 {
     uint64_t v;
-    if (keel_parse_u64(s, &v) != 0 || v > UINT32_MAX)
+    if (trc_parse_u64(s, &v) != 0 || v > UINT32_MAX)
         return fail(c, "bad %s '%s'", what, s);
     *out = (uint32_t)v;
     return 0;
@@ -234,7 +234,7 @@ static int parse_line(kst_ctx *c, kst_scenario *s, char **t, int n, int *ended)
         for (i = 0; i < s->nstubs; i++)
             if (strcmp(s->stubs[i], t[1]) == 0)
                 return fail(c, "service '%s' stubbed twice", t[1]);
-        if (copy_checked(c, s->stubs[s->nstubs], KEEL_SERVICE_MAX, t[1], "service name") != 0)
+        if (copy_checked(c, s->stubs[s->nstubs], TRC_SERVICE_MAX, t[1], "service name") != 0)
             return -1;
         s->nstubs++;
         return 0;
@@ -261,7 +261,7 @@ static int parse_line(kst_ctx *c, kst_scenario *s, char **t, int n, int *ended)
             copy_checked(c, f->msg_id, sizeof f->msg_id, t[4], "message id") != 0)
             return -1;
         if (strcmp(t[5], "-") != 0) {
-            if (keel_parse_number(t[5], &f->value) != 0)
+            if (trc_parse_number(t[5], &f->value) != 0)
                 return fail(c, "bad fault value '%s'", t[5]);
             f->has_value = 1;
         }
@@ -269,11 +269,11 @@ static int parse_line(kst_ctx *c, kst_scenario *s, char **t, int n, int *ended)
             return -1;
         if (n == 8 && copy_checked(c, f->field, sizeof f->field, t[7], "field name") != 0)
             return -1;
-        if (kind == KEEL_FAULT_DELAY && (!f->has_value || f->value < 0 || f->value > 10e6))
+        if (kind == TRC_FAULT_DELAY && (!f->has_value || f->value < 0 || f->value > 10e6))
             return fail(c, "delay_us needs a value between 0 and 10000000");
-        if (kind == KEEL_FAULT_CORRUPT && (!f->has_value || f->field[0] == '\0'))
+        if (kind == TRC_FAULT_CORRUPT && (!f->has_value || f->field[0] == '\0'))
             return fail(c, "corrupt needs a value and a field");
-        if (kind == KEEL_FAULT_CORRUPT && strcmp(f->msg_id, "*") == 0)
+        if (kind == TRC_FAULT_CORRUPT && strcmp(f->msg_id, "*") == 0)
             return fail(c, "corrupt needs a specific message id, not '*'");
         s->nfaults++;
         return 0;
@@ -325,7 +325,7 @@ static int parse_line(kst_ctx *c, kst_scenario *s, char **t, int n, int *ended)
         sd = &s->sends[s->nsends];
         memset(sd, 0, sizeof *sd);
         sd->order = s->nsends;
-        if (keel_parse_u64(t[1], &sd->at_us) != 0)
+        if (trc_parse_u64(t[1], &sd->at_us) != 0)
             return fail(c, "bad at_us '%s'", t[1]);
         if (copy_checked(c, sd->service, sizeof sd->service, t[2], "service name") != 0)
             return -1;
@@ -351,7 +351,7 @@ static int parse_line(kst_ctx *c, kst_scenario *s, char **t, int n, int *ended)
         }
         if (n == 4 && strcmp(t[1], "max_latency_us") == 0) {
             uint64_t v;
-            if (keel_parse_u64(t[3], &v) != 0)
+            if (trc_parse_u64(t[3], &v) != 0)
                 return fail(c, "bad max_latency_us value '%s'", t[3]);
             s->nexpect++;
             return 0;
@@ -420,7 +420,7 @@ int kst_parse(const char *text, size_t len, kst_scenario **out, char *err, size_
         }
         memcpy(line, text + start, n);
         line[n] = '\0';
-        nt = keel_tokenize(line, tok, KST_MAX_TOKENS);
+        nt = trc_tokenize(line, tok, KST_MAX_TOKENS);
         if (nt == 0)
             continue;
         if (nt > KST_MAX_TOKENS) {

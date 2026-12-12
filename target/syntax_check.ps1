@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Host-side syntax check of the QNX-only Keel sources (agent, shim, demo).
+  Host-side syntax check of the QNX-only Trace sources (agent, shim, demo).
 
 .DESCRIPTION
   Compiles every source with `zig cc` against the stub headers in target/compat (NOT QNX headers,
@@ -38,7 +38,7 @@ if (-not $zig) {
 # zig 0.17's `cc -fsyntax-only` still tries to move an output object out of its cache and
 # fails, so compile each file to a throwaway object instead. That is a superset of a syntax
 # check (it also runs semantic analysis and codegen) and the objects are deleted afterwards.
-$scratch = Join-Path ([IO.Path]::GetTempPath()) ('keel_syntax_' + [guid]::NewGuid().ToString('N'))
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ('trc_syntax_' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $scratch | Out-Null
 
 $common = @(
@@ -52,10 +52,10 @@ if ($Strict) { $common += '-Werror' }
 $groups = [ordered]@{
     'agent' = @(Get-ChildItem "$target\agent\*.c" | Sort-Object Name)
     'shim'  = @(Get-ChildItem "$target\shim\*.c" | Sort-Object Name)
-    # Same shim sources in static-probe mode (libkeel-probe.a).
+    # Same shim sources in static-probe mode (libtrace-probe.a).
     'probe' = @(Get-ChildItem "$target\shim\*.c" | Sort-Object Name)
     'demo'  = @(Get-ChildItem "$target\demo\*.c" | Sort-Object Name)
-    # Demos again with keel_probe.h force-included: proves the redirect macros compile
+    # Demos again with trc_probe.h force-included: proves the redirect macros compile
     # against real call sites.
     'probe-consumer' = @(Get-ChildItem "$target\demo\*.c" | Sort-Object Name)
 }
@@ -66,8 +66,8 @@ foreach ($g in $groups.Keys) {
     foreach ($f in $groups[$g]) {
         $extra = @()
         if ($g -eq 'shim') { $extra += '-fPIC', '-fvisibility=hidden' }
-        if ($g -eq 'probe') { $extra += '-DKEEL_PROBE_STATIC' }
-        if ($g -eq 'probe-consumer') { $extra += '-include', "$target\shim\keel_probe.h" }
+        if ($g -eq 'probe') { $extra += '-DTRC_PROBE_STATIC' }
+        if ($g -eq 'probe-consumer') { $extra += '-include', "$target\shim\trc_probe.h" }
         # zig reports diagnostics on stderr; collect them without PowerShell treating
         # native stderr as a terminating error.
         $ErrorActionPreference = 'Continue'

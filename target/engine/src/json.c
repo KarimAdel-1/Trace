@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "keel_internal.h"
+#include "trc_internal.h"
 
 typedef struct {
     char  *buf;
@@ -62,7 +62,7 @@ static void jw_double(jw *w, double d)
         jw_puts(w, "null");
         return;
     }
-    keel_format_double(d, t, sizeof t);
+    trc_format_double(d, t, sizeof t);
     jw_puts(w, t);
 }
 
@@ -138,7 +138,7 @@ static void jw_kstr(jw *w, const char *key, const char *val, size_t max)
     jw_puts(w, ",\"");
     jw_puts(w, key);
     jw_puts(w, "\":\"");
-    jw_escaped(w, val ? val : "", val ? keel_strnlen(val, max) : 0);
+    jw_escaped(w, val ? val : "", val ? trc_strnlen(val, max) : 0);
     jw_puts(w, "\"");
 }
 
@@ -149,11 +149,11 @@ static void jw_key(jw *w, const char *key)
     jw_puts(w, "\":");
 }
 
-static void jw_endpoint(jw *w, const char *key, const keel_endpoint *e, int full)
+static void jw_endpoint(jw *w, const char *key, const trc_endpoint *e, int full)
 {
     jw_key(w, key);
     jw_puts(w, "{\"comp\":\"");
-    jw_escaped(w, e->comp, keel_strnlen(e->comp, sizeof e->comp));
+    jw_escaped(w, e->comp, trc_strnlen(e->comp, sizeof e->comp));
     jw_puts(w, "\",\"pid\":");
     jw_i64(w, e->pid);
     if (full) {
@@ -165,10 +165,10 @@ static void jw_endpoint(jw *w, const char *key, const keel_endpoint *e, int full
     jw_puts(w, "}");
 }
 
-static void jw_payload(jw *w, const keel_event *ev)
+static void jw_payload(jw *w, const trc_event *ev)
 {
     static const char hex[] = "0123456789abcdef";
-    size_t i, n = ev->payload_len < KEEL_PAYLOAD_MAX ? ev->payload_len : KEEL_PAYLOAD_MAX;
+    size_t i, n = ev->payload_len < TRC_PAYLOAD_MAX ? ev->payload_len : TRC_PAYLOAD_MAX;
     jw_key(w, "payload_hex");
     jw_puts(w, "\"");
     for (i = 0; i < n; i++) {
@@ -180,17 +180,17 @@ static void jw_payload(jw *w, const keel_event *ev)
     jw_puts(w, "\"");
 }
 
-static void jw_decoded(jw *w, const keel_event *ev)
+static void jw_decoded(jw *w, const trc_event *ev)
 {
-    size_t i, n = ev->decoded_count < KEEL_MAX_DECODED ? ev->decoded_count : KEEL_MAX_DECODED;
+    size_t i, n = ev->decoded_count < TRC_MAX_DECODED ? ev->decoded_count : TRC_MAX_DECODED;
     jw_key(w, "decoded");
     jw_puts(w, "{");
     for (i = 0; i < n; i++) {
-        const keel_decoded_field *d = &ev->decoded[i];
+        const trc_decoded_field *d = &ev->decoded[i];
         if (i > 0)
             jw_puts(w, ",");
         jw_puts(w, "\"");
-        jw_escaped(w, d->name, keel_strnlen(d->name, sizeof d->name));
+        jw_escaped(w, d->name, trc_strnlen(d->name, sizeof d->name));
         jw_puts(w, "\":");
         if (d->is_float)
             jw_double(w, d->f);
@@ -200,18 +200,18 @@ static void jw_decoded(jw *w, const keel_event *ev)
     jw_puts(w, "}");
 }
 
-static const char *kind_name(keel_event_kind k)
+static const char *kind_name(trc_event_kind k)
 {
     switch (k) {
-    case KEEL_EV_MSG:       return "msg";
-    case KEEL_EV_REPLY:     return "reply";
-    case KEEL_EV_PULSE:     return "pulse";
-    case KEEL_EV_VIOLATION: return "violation";
+    case TRC_EV_MSG:       return "msg";
+    case TRC_EV_REPLY:     return "reply";
+    case TRC_EV_PULSE:     return "pulse";
+    case TRC_EV_VIOLATION: return "violation";
     default:                return "log";
     }
 }
 
-size_t keel_event_to_json(const keel_event *ev, const char *run_id, char *buf, size_t cap)
+size_t trc_event_to_json(const trc_event *ev, const char *run_id, char *buf, size_t cap)
 {
     jw w;
     size_t i;
@@ -233,7 +233,7 @@ size_t keel_event_to_json(const keel_event *ev, const char *run_id, char *buf, s
     jw_puts(&w, ",\"simulated\":false");
 
     switch (ev->kind) {
-    case KEEL_EV_MSG:
+    case TRC_EV_MSG:
         jw_kstr(&w, "service", ev->service, sizeof ev->service);
         jw_kstr(&w, "msg_id", ev->msg_id, sizeof ev->msg_id);
         jw_key(&w, "type");  jw_u64(&w, ev->type);
@@ -245,7 +245,7 @@ size_t keel_event_to_json(const keel_event *ev, const char *run_id, char *buf, s
         jw_key(&w, "corr");  jw_u64(&w, ev->corr);
         break;
 
-    case KEEL_EV_REPLY:
+    case TRC_EV_REPLY:
         jw_kstr(&w, "service", ev->service, sizeof ev->service);
         jw_kstr(&w, "msg_id", ev->msg_id, sizeof ev->msg_id);
         jw_key(&w, "type");  jw_u64(&w, ev->type);
@@ -263,7 +263,7 @@ size_t keel_event_to_json(const keel_event *ev, const char *run_id, char *buf, s
         jw_endpoint(&w, "dst", &ev->dst, 0);
         break;
 
-    case KEEL_EV_PULSE:
+    case TRC_EV_PULSE:
         jw_kstr(&w, "service", ev->service, sizeof ev->service);
         jw_kstr(&w, "pulse_id", ev->msg_id, sizeof ev->msg_id);
         jw_key(&w, "code");  jw_i64(&w, ev->pulse_code);
@@ -275,9 +275,9 @@ size_t keel_event_to_json(const keel_event *ev, const char *run_id, char *buf, s
         }
         break;
 
-    case KEEL_EV_VIOLATION:
+    case TRC_EV_VIOLATION:
         jw_kstr(&w, "rule", ev->rule, sizeof ev->rule);
-        jw_kstr(&w, "severity", ev->severity == KEEL_SEV_WARNING ? "warning" : "error", 8);
+        jw_kstr(&w, "severity", ev->severity == TRC_SEV_WARNING ? "warning" : "error", 8);
         jw_kstr(&w, "service", ev->service, sizeof ev->service);
         jw_kstr(&w, "msg_id", ev->msg_id, sizeof ev->msg_id);
         if (ev->field[0] != '\0')
@@ -287,7 +287,7 @@ size_t keel_event_to_json(const keel_event *ev, const char *run_id, char *buf, s
         jw_kstr(&w, "message", ev->message, sizeof ev->message);
         jw_key(&w, "evidence");
         jw_puts(&w, "[");
-        for (i = 0; i < ev->evidence_count && i < KEEL_MAX_EVIDENCE; i++) {
+        for (i = 0; i < ev->evidence_count && i < TRC_MAX_EVIDENCE; i++) {
             if (i > 0)
                 jw_puts(&w, ",");
             jw_u64(&w, ev->evidence[i]);
@@ -303,7 +303,7 @@ size_t keel_event_to_json(const keel_event *ev, const char *run_id, char *buf, s
     return jw_finish(&w);
 }
 
-size_t keel_json_escape(const char *in, char *buf, size_t cap)
+size_t trc_json_escape(const char *in, char *buf, size_t cap)
 {
     jw w;
     w.buf = buf;

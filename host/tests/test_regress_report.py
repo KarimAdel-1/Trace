@@ -9,11 +9,11 @@ import pytest
 import yaml
 
 from conftest import make_events
-from keel.regress import RegressionError, default_name, make_regression, replay_horizon_ns
-from keel.report import render_html
-from keel.report.html import group_violations, latency_stats
-from keel.scenario import compile_scenario
-from keel.verdict import evaluate
+from trace_qnx.regress import RegressionError, default_name, make_regression, replay_horizon_ns
+from trace_qnx.report import render_html
+from trace_qnx.report.html import group_violations, latency_stats
+from trace_qnx.scenario import compile_scenario
+from trace_qnx.verdict import evaluate
 
 RUN_ID = "priority_inversion-20261209-101500-beef"
 
@@ -24,7 +24,7 @@ def pi(example_ws):
     text = example_ws.read_text(entry.path)
     run = {"run_id": RUN_ID, "scenario": "priority_inversion", "target": "10.0.2.15:7878", "simulated": False,
            "scenario_yaml": text, "started_at": "2026-12-09T10:15:00.000Z", "finished_at": "2026-12-09T10:15:05.000Z",
-           "target_info": {"agent": "keel-agent", "version": "0.1.0", "os": "QNX", "release": "8.0.0",
+           "target_info": {"agent": "trace-agent", "version": "0.1.0", "os": "QNX", "release": "8.0.0",
                            "arch": "x86_64", "hostname": "qnx-test"},
            "meta": {"deadlines_us": {"BRAKE_REQ": 5000, "RADAR_FRAME": 2000}}}
     return entry, text, run
@@ -91,20 +91,20 @@ def test_replay_inputs_are_offered_commented_out(pi):
     first = radar[0]
     assert f"at_us: {first['t_ns'] // 1000}," in replay[0] and first["payload_hex"] in replay[0]
     # fusion forwards work to brake_ctrl: it is relaunched, never replayed
-    assert not any("keel_demo/brake_ctrl" in l for l in replay)
+    assert not any("trace_demo/brake_ctrl" in l for l in replay)
 
     # Opting in (uncomment, switch the key) gives a valid scenario with replay sends.
     opted = out.replace("sends: []", "sends:").replace("#  - {at_us:", "  - {at_us:")
     model = compile_scenario(opted).model
-    assert len(model["sends"]) == len(radar) and model["sends"][0]["service"] == "keel_demo/fusion"
+    assert len(model["sends"]) == len(radar) and model["sends"][0]["service"] == "trace_demo/fusion"
 
 
 def test_existing_sends_are_kept(pi):
     _, text, run = pi
-    with_sends = text.replace("stubs: []", "stubs: []\nsends:\n  - {at_us: 1000, service: keel_demo/fusion, "
+    with_sends = text.replace("stubs: []", "stubs: []\nsends:\n  - {at_us: 1000, service: trace_demo/fusion, "
                                            "payload_hex: \"0110000001000000\"}")
     _, out = make_regression(run, make_events(RUN_ID), with_sends)
-    assert yaml.safe_load(out)["sends"] == [{"at_us": 1000, "service": "keel_demo/fusion",
+    assert yaml.safe_load(out)["sends"] == [{"at_us": 1000, "service": "trace_demo/fusion",
                                              "payload_hex": "0110000001000000"}]
 
 
@@ -190,7 +190,7 @@ def test_report_escapes_untrusted_text(pi):
 def test_report_ai_section_is_labelled_and_separate(pi):
     _, _, run = pi
     ai = [{"id": 1, "run_id": RUN_ID, "kind": "explain", "created_at": "2026-12-09T10:20:00Z",
-           "payload": {"model": "claude-test", "summary": "fusion runs below the hog",
+           "payload": {"model": "gpt-test", "summary": "fusion runs below the hog",
                        "hypotheses": [{"text": "priority inheritance runs brake_ctrl at 10",
                                        "confidence": "high", "evidence": [12, 14]}],
                        "next_steps": ["run fusion at priority 40"], "disclaimer": "AI output; verify."}}]
@@ -212,7 +212,7 @@ def test_report_groups_repeated_violations(pi):
         seq += 1
         extra.append({"seq": seq, "t_ns": 300_000_000 + i, "kind": "violation", "run_id": RUN_ID,
                       "simulated": False, "rule": "prio.min", "severity": "error",
-                      "service": "keel_demo/brake_ctrl", "msg_id": "BRAKE_REQ", "expected": ">= 15",
+                      "service": "trace_demo/brake_ctrl", "msg_id": "BRAKE_REQ", "expected": ">= 15",
                       "observed": "10", "message": "low prio", "evidence": [7]})
     events = events + extra
     groups = group_violations(events)

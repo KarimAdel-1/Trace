@@ -1,3 +1,4 @@
+import { LOGO_WAVE, LOGO_WORD } from './brand';
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode,
 } from 'react';
@@ -13,7 +14,7 @@ export function Spinner({ label = 'Loading' }: { label?: string }) {
 
 export function SimBadge() {
   return (
-    <span className="badge badge-sim" title="Produced by the Keel simulator, not a QNX target">
+    <span className="badge badge-sim" title="Produced by the Trace simulator, not a QNX target">
       <span className="dot" aria-hidden /> Simulated
     </span>
   );
@@ -32,12 +33,12 @@ export function AiOffNotice({ feature }: { feature: string }) {
   return (
     <div className="ai-off">
       <div className="ai-off-head"><span className="badge badge-neutral">AI assist off</span>
-        <span className="muted">{feature} needs Claude. It is optional: every verdict is computed without AI.</span>
+        <span className="muted">{feature} needs an OpenAI model. It is optional: every verdict is computed without AI.</span>
       </div>
       <ol className="ai-off-steps">
-        <li>Install the optional SDK: <code>pip install anthropic</code></li>
-        <li>Set <code>ANTHROPIC_API_KEY</code> in the shell that runs Keel</li>
-        <li>Restart <code>keel serve</code>, then check with <code>keel doctor</code></li>
+        <li>Install the optional SDK: <code>pip install openai</code></li>
+        <li>Add <code>OPENAI_API_KEY</code> to the project's <code>.env</code> file</li>
+        <li>Restart <code>trace serve</code>, then check with <code>trace doctor</code></li>
       </ol>
     </div>
   );
@@ -49,7 +50,7 @@ export function VerdictPill({ passed, running, interrupted }: { passed: boolean 
   }
   if (interrupted) {
     return (
-      <span className="verdict-pill unknown" title="The run never finished: keel serve stopped while it was executing">
+      <span className="verdict-pill unknown" title="The run never finished: trace serve stopped while it was executing">
         <AlertTriangle size={13} aria-hidden /> INTERRUPTED
       </span>
     );
@@ -238,14 +239,11 @@ function yamlValue(s: string): ReactNode[] {
   });
 }
 
-export function BrandMark() {
+export function BrandLogo() {
   return (
-    <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden>
-      <rect x="0.5" y="0.5" width="31" height="31" rx="8" fill="var(--surface-3)" stroke="var(--border-strong)" />
-      <path d="M7 11h18" stroke="var(--accent)" strokeWidth="2.6" strokeLinecap="round" />
-      <path d="M16 11v12" stroke="var(--accent)" strokeWidth="2.6" strokeLinecap="round" />
-      <path d="M10.5 23h11" stroke="var(--text-2)" strokeWidth="2.6" strokeLinecap="round" />
-      <circle cx="16" cy="6.5" r="1.6" fill="var(--text-3)" />
+    <svg className="brand-logo" viewBox="-2 -2 1450 252" role="img" aria-label="Trace">
+      <path d={LOGO_WAVE} fill="var(--brand)" />
+      <path d={LOGO_WORD} fill="var(--brand-text)" fillRule="evenodd" />
     </svg>
   );
 }

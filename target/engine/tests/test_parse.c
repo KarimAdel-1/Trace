@@ -46,7 +46,7 @@ static void parse_protocol_example(void)
     /* The exact example from PROTOCOL.md section 2. */
     static const char kct[] =
         "kct 1\n"
-        "service keel_demo/brake_ctrl brake_ctrl\n"
+        "service trace_demo/brake_ctrl brake_ctrl\n"
         "msg BRAKE_INIT type 0x2000 size 4 4 reply BRAKE_ACK within_us 5000\n"
         "field BRAKE_INIT version u16 2 eq 1\n"
         "msg BRAKE_REQ type 0x2001 size 16 16 reply BRAKE_ACK within_us 5000 min_prio 15\n"
@@ -63,28 +63,28 @@ static void parse_protocol_example(void)
         "trans idle BRAKE_INIT armed\n"
         "trans armed BRAKE_REQ armed\n"
         "end\n";
-    keel_contracts *c = parse_ok(kct);
+    trc_contracts *c = parse_ok(kct);
     if (c == NULL)
         return;
-    CHECK_INT(keel_contracts_service_count(c), 1);
-    CHECK_STR(keel_contracts_service_name(c, 0), "keel_demo/brake_ctrl");
-    CHECK_STR(keel_contracts_contract_id(c, 0), "brake_ctrl");
-    CHECK_INT(keel_contracts_find_service(c, "keel_demo/brake_ctrl"), 0);
-    CHECK_INT(keel_contracts_find_service(c, "keel_demo/nope"), -1);
-    CHECK(keel_contracts_service_name(c, 1) == NULL);
-    CHECK(keel_contracts_contract_id(c, 7) == NULL);
-    keel_contracts_free(c);
+    CHECK_INT(trc_contracts_service_count(c), 1);
+    CHECK_STR(trc_contracts_service_name(c, 0), "trace_demo/brake_ctrl");
+    CHECK_STR(trc_contracts_contract_id(c, 0), "brake_ctrl");
+    CHECK_INT(trc_contracts_find_service(c, "trace_demo/brake_ctrl"), 0);
+    CHECK_INT(trc_contracts_find_service(c, "trace_demo/nope"), -1);
+    CHECK(trc_contracts_service_name(c, 1) == NULL);
+    CHECK(trc_contracts_contract_id(c, 7) == NULL);
+    trc_contracts_free(c);
 }
 
 static void parse_demo_two_services(void)
 {
-    keel_contracts *c = parse_ok(DEMO_KCT);
+    trc_contracts *c = parse_ok(DEMO_KCT);
     if (c == NULL)
         return;
-    CHECK_INT(keel_contracts_service_count(c), 2);
-    CHECK_INT(keel_contracts_find_service(c, "keel_demo/fusion"), 1);
-    CHECK_STR(keel_contracts_contract_id(c, 1), "fusion");
-    keel_contracts_free(c);
+    CHECK_INT(trc_contracts_service_count(c), 2);
+    CHECK_INT(trc_contracts_find_service(c, "trace_demo/fusion"), 1);
+    CHECK_STR(trc_contracts_contract_id(c, 1), "fusion");
+    trc_contracts_free(c);
 }
 
 static void parse_lexical_variants(void)
@@ -106,23 +106,23 @@ static void parse_lexical_variants(void)
         "pulse P code -3\r\n"
         "pulse Q code 127 period_us 500\r\n"
         "end";
-    keel_contracts *c = parse_ok(kct);
+    trc_contracts *c = parse_ok(kct);
     if (c == NULL)
         return;
-    CHECK_INT(keel_contracts_service_count(c), 1);
-    CHECK_STR(keel_contracts_service_name(c, 0), "svc/x");
-    keel_contracts_free(c);
+    CHECK_INT(trc_contracts_service_count(c), 1);
+    CHECK_STR(trc_contracts_service_name(c, 0), "svc/x");
+    trc_contracts_free(c);
 }
 
 static void parse_empty_contract_set(void)
 {
-    keel_contracts *c = parse_ok("kct 1\n# no services yet\n");
+    trc_contracts *c = parse_ok("kct 1\n# no services yet\n");
     if (c == NULL)
         return;
-    CHECK_INT(keel_contracts_service_count(c), 0);
-    keel_contracts_free(c);
-    CHECK_INT(keel_contracts_service_count(NULL), 0);
-    keel_contracts_free(NULL);
+    CHECK_INT(trc_contracts_service_count(c), 0);
+    trc_contracts_free(c);
+    CHECK_INT(trc_contracts_service_count(NULL), 0);
+    trc_contracts_free(NULL);
 }
 
 static void parse_at_limits(void)
@@ -130,7 +130,7 @@ static void parse_at_limits(void)
     sbuf b = { NULL, 0, 0 };
     char line[256];
     int i;
-    keel_contracts *c;
+    trc_contracts *c;
 
     /* 32 services, the first with 64 messages, 32 fields, 16 pulses, 32 states and
      * 128 transitions; 63-character ids and a 127-character service name. */
@@ -168,8 +168,8 @@ static void parse_at_limits(void)
     }
     c = parse_ok(b.s);
     if (c != NULL) {
-        CHECK_INT(keel_contracts_service_count(c), 32);
-        keel_contracts_free(c);
+        CHECK_INT(trc_contracts_service_count(c), 32);
+        trc_contracts_free(c);
     }
     free(b.s);
 }
@@ -200,12 +200,12 @@ static void err_structure(void)
 static void err_lexical(void)
 {
     static const char with_nul[] = "kct 1\nservice a\0b c\nend\n";
-    keel_contracts *c = (keel_contracts *)1;
+    trc_contracts *c = (trc_contracts *)1;
     char err[128];
     sbuf b = { NULL, 0, 0 };
     int i;
 
-    CHECK_INT(keel_contracts_parse(with_nul, sizeof with_nul - 1, &c, err, sizeof err), -1);
+    CHECK_INT(trc_contracts_parse(with_nul, sizeof with_nul - 1, &c, err, sizeof err), -1);
     CHECK(c == NULL);
     CHECK_STR(err, "line 2: NUL byte in input");
 
@@ -227,11 +227,11 @@ static void err_names_and_limits_of_names(void)
     sbuf b = { NULL, 0, 0 };
     int i;
 
-    keel_contracts *c;
+    trc_contracts *c;
 
     /* Message ids follow the YAML rule [A-Z0-9_]+, so a leading digit is fine there... */
     c = parse_ok(HDR "msg 9LIVES type 0x1000 size 2 2\npulse 2HZ code 3\nend\n");
-    keel_contracts_free(c);
+    trc_contracts_free(c);
     /* ...but field and state names are C-like identifiers. */
     expect_error(HDR "msg A type 0x1000 size 4 4\nfield A 2nd u16 2\nend\n", 4,
                  "field name '2nd' is not a valid name (use letters, digits and '_', not starting with a digit)");
@@ -464,31 +464,31 @@ static void err_count_limits(void)
 
 static void err_buffer_handling(void)
 {
-    keel_contracts *c = (keel_contracts *)1;
+    trc_contracts *c = (trc_contracts *)1;
     char tiny[12];
     /* Truncated error buffer stays NUL-terminated; NULL error buffer is accepted. */
-    CHECK_INT(keel_contracts_parse("kct 7\n", 6, &c, tiny, sizeof tiny), -1);
+    CHECK_INT(trc_contracts_parse("kct 7\n", 6, &c, tiny, sizeof tiny), -1);
     CHECK(c == NULL);
     CHECK_INT((long long)strlen(tiny), (long long)sizeof tiny - 1);
     CHECK_CONTAINS(tiny, "line 1: ");
-    c = (keel_contracts *)1;
-    CHECK_INT(keel_contracts_parse("kct 7\n", 6, &c, NULL, 0), -1);
+    c = (trc_contracts *)1;
+    CHECK_INT(trc_contracts_parse("kct 7\n", 6, &c, NULL, 0), -1);
     CHECK(c == NULL);
-    CHECK_INT(keel_contracts_parse("kct 1\n", 6, NULL, NULL, 0), -1);
+    CHECK_INT(trc_contracts_parse("kct 1\n", 6, NULL, NULL, 0), -1);
     /* Length is honoured: text after len is ignored. */
     c = NULL;
-    CHECK_INT(keel_contracts_parse("kct 1\ngarbage", 6, &c, tiny, sizeof tiny), 0);
-    keel_contracts_free(c);
+    CHECK_INT(trc_contracts_parse("kct 1\ngarbage", 6, &c, tiny, sizeof tiny), 0);
+    trc_contracts_free(c);
 }
 
 /* A UTF-8 byte order mark (Windows editors, PowerShell's UTF-8 encoding) is skipped; one that
  * is not at the very start is an ordinary byte and still an error. */
 static void parse_bom(void)
 {
-    keel_contracts *c = parse_ok("\xEF\xBB\xBFkct 1\r\nservice svc/b b\r\nmsg M type 0x200 size 2 2\r\nend\r\n");
+    trc_contracts *c = parse_ok("\xEF\xBB\xBFkct 1\r\nservice svc/b b\r\nmsg M type 0x200 size 2 2\r\nend\r\n");
     if (c != NULL) {
-        CHECK_INT(keel_contracts_service_count(c), 1);
-        keel_contracts_free(c);
+        CHECK_INT(trc_contracts_service_count(c), 1);
+        trc_contracts_free(c);
     }
     CHECK_CONTAINS(parse_err("\xEF\xBB\xBF"), "line 1: empty input");
     CHECK_CONTAINS(parse_err("kct 1\n\xEF\xBB\xBFservice a b\nend\n"), "line 2: unknown directive");

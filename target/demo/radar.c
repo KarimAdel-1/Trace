@@ -1,7 +1,7 @@
 /*
  * radar - brake-by-wire demo sensor (client only). FOR DEMONSTRATION ONLY.
  *
- * Sends RADAR_FRAME to keel_demo/fusion at 50 Hz (expects RADAR_ACK) and the SENSOR_TICK
+ * Sends RADAR_FRAME to trace_demo/fusion at 50 Hz (expects RADAR_ACK) and the SENSOR_TICK
  * pulse at 100 Hz (value = tick counter). The simulated scene is a single obstacle that
  * approaches at a constant closing speed; when it is about to be reached a new obstacle
  * appears further away, so every run passes through the short-range regime that exposes

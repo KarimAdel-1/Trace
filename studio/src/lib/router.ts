@@ -1,5 +1,5 @@
 /* Minimal hash router. Hash routing keeps deep links working under any static server
- * (keel serve, vite preview) and preserves the `?mock=1` query string. */
+ * (trace serve, vite preview) and preserves the `?mock=1` query string. */
 import { useEffect, useState } from 'react';
 
 export type Route =

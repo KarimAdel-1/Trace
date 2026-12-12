@@ -1,8 +1,8 @@
-# Keel regression generated 2026-12-09 15:44:45Z from run priority_inversion-20261209-154425-d9c8 (scenario 'priority_inversion').
+# Trace regression generated 2026-12-09 15:44:45Z from run priority_inversion-20261209-154425-d9c8 (scenario 'priority_inversion').
 # Observed violations: prio.min on BRAKE_REQ (seq 14, 18, 24, 28, 34, ...), timing.reply_within on BRAKE_REQ (seq 100, 357, 1885, 2140, 2395).
 # Same contracts, launch set, stubs and faults as the original run. It fails while the
-# defect is present and passes once it is fixed. Evidence: keel show priority_inversion-20261209-154425-d9c8
-# The source run was SIMULATED (keel sim), not observed on a QNX target: confirm the
+# defect is present and passes once it is fixed. Evidence: trace show priority_inversion-20261209-154425-d9c8
+# The source run was SIMULATED (trace sim), not observed on a QNX target: confirm the
 # defect by running this regression against a real target.
 scenario: regress_priority_inversion_017f
 description: "Regression for run priority_inversion-20261209-154425-d9c8: prio.min on BRAKE_REQ, timing.reply_within on BRAKE_REQ must not recur"
@@ -10,28 +10,28 @@ contracts: [radar_fusion, brake_ctrl]
 duration_ms: 5000
 trace: true
 launch:
-  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: [], priority: 20}
-  - {component: fusion, path: /tmp/keel/fusion, args: ["-p", "10"]}
-  - {component: radar, path: /tmp/keel/radar, args: []}
-  - {component: cpu_hog, path: /tmp/keel/cpu_hog, args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: [], priority: 20}
+  - {component: fusion, path: /tmp/trace/fusion, args: ["-p", "10"]}
+  - {component: radar, path: /tmp/trace/radar, args: []}
+  - {component: cpu_hog, path: /tmp/trace/cpu_hog, args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}
 stubs: []
 faults: []
 marks:
   - {at_ms: 1000, label: "load phase begins"}
 # 9 recorded inputs from radar, from run start until every observed kind
-# of violation had occurred. The agent replays them bit-for-bit (comp keel-replay).
+# of violation had occurred. The agent replays them bit-for-bit (comp trace-replay).
 # Opt in: change 'sends: []' to 'sends:',
 # uncomment the items below, and remove radar from launch.
 sends: []
-#  - {at_us: 6879, service: keel_demo/fusion, payload_hex: 0110000001000000cb921f429cab1b41}   # seq 10 RADAR_FRAME
-#  - {at_us: 26866, service: keel_demo/fusion, payload_hex: 0110000002000000df461e42f03a1c41}   # seq 20 RADAR_FRAME
-#  - {at_us: 46816, service: keel_demo/fusion, payload_hex: 0110000003000000c6471d42e6931b41}   # seq 30 RADAR_FRAME
-#  - {at_us: 66829, service: keel_demo/fusion, payload_hex: 01100000040000009e171c42bb3e1d41}   # seq 40 RADAR_FRAME
-#  - {at_us: 86878, service: keel_demo/fusion, payload_hex: 0110000005000000ef2f1b4210bd1c41}   # seq 50 RADAR_FRAME
-#  - {at_us: 106765, service: keel_demo/fusion, payload_hex: 011000000600000089b319427dc41e41}   # seq 60 RADAR_FRAME
-#  - {at_us: 126951, service: keel_demo/fusion, payload_hex: 011000000700000025831842e35f1f41}   # seq 70 RADAR_FRAME
-#  - {at_us: 146724, service: keel_demo/fusion, payload_hex: 01100000080000005c671742f22d2041}   # seq 80 RADAR_FRAME
-#  - {at_us: 166842, service: keel_demo/fusion, payload_hex: 01100000090000008c41164244542341}   # seq 90 RADAR_FRAME
+#  - {at_us: 6879, service: trace_demo/fusion, payload_hex: 0110000001000000cb921f429cab1b41}   # seq 10 RADAR_FRAME
+#  - {at_us: 26866, service: trace_demo/fusion, payload_hex: 0110000002000000df461e42f03a1c41}   # seq 20 RADAR_FRAME
+#  - {at_us: 46816, service: trace_demo/fusion, payload_hex: 0110000003000000c6471d42e6931b41}   # seq 30 RADAR_FRAME
+#  - {at_us: 66829, service: trace_demo/fusion, payload_hex: 01100000040000009e171c42bb3e1d41}   # seq 40 RADAR_FRAME
+#  - {at_us: 86878, service: trace_demo/fusion, payload_hex: 0110000005000000ef2f1b4210bd1c41}   # seq 50 RADAR_FRAME
+#  - {at_us: 106765, service: trace_demo/fusion, payload_hex: 011000000600000089b319427dc41e41}   # seq 60 RADAR_FRAME
+#  - {at_us: 126951, service: trace_demo/fusion, payload_hex: 011000000700000025831842e35f1f41}   # seq 70 RADAR_FRAME
+#  - {at_us: 146724, service: trace_demo/fusion, payload_hex: 01100000080000005c671742f22d2041}   # seq 80 RADAR_FRAME
+#  - {at_us: 166842, service: trace_demo/fusion, payload_hex: 01100000090000008c41164244542341}   # seq 90 RADAR_FRAME
 expect:
   - {no_violation: timing.reply_within, message: BRAKE_REQ}
   - {no_violation: prio.min, message: BRAKE_REQ}

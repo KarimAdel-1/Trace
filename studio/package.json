@@ -1,8 +1,8 @@
 {
-  "name": "keel-studio",
+  "name": "trace-studio",
   "private": true,
   "version": "0.1.0",
-  "description": "Keel Studio - web UI for Keel contract-based integration validation on QNX 8.0",
+  "description": "Trace Studio - web UI for Trace contract-based integration validation on QNX 8.0",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {

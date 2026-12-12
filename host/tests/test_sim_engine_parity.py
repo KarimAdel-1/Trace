@@ -1,18 +1,18 @@
 """Differential test: the simulator's Python checker against the real C engine.
 
-``keel.sim.checker`` is a port of ``target/engine/src/checker.c``.  This test compiles
-libkeel-engine on the host with ``zig cc`` together with a small driver (written below), feeds
+``trace_qnx.sim.checker`` is a port of ``target/engine/src/checker.c``.  This test compiles
+libtrace-engine on the host with ``zig cc`` together with a small driver (written below), feeds
 *identical* observation scripts through both, and requires every evidence event (msg, reply,
 pulse, violation: rule, expected/observed/message text, evidence seqs, corr, decoded values) and
 the final statistics to be equal.  The observation scripts are
 
 * the exact observation streams the behavioural model produces for every demo scenario
-  (recorded from :class:`keel.sim.model.Simulation`, including its 1 ms tick schedule), and
+  (recorded from :class:`trace_qnx.sim.model.Simulation`, including its 1 ms tick schedule), and
 * a synthetic script that drives every violation rule and message variant, on a contract that
   uses every field type.
 
-It also compares stub replies built by ``keel_contracts_build_stub_reply`` with
-:meth:`keel.sim.kct.ServiceDef.build_stub_reply`.  Skipped when zig is not installed.
+It also compares stub replies built by ``trc_contracts_build_stub_reply`` with
+:meth:`trace_qnx.sim.kct.ServiceDef.build_stub_reply`.  Skipped when zig is not installed.
 """
 
 from __future__ import annotations
@@ -29,26 +29,26 @@ from pathlib import Path
 import pytest
 
 from conftest import EXAMPLES_DIR, PROJECT_DIR
-from keel.sim.checker import (OBS_ERROR, OBS_PULSE, OBS_REPLY, OBS_SEND, Checker, Endpoint,
+from trace_qnx.sim.checker import (OBS_ERROR, OBS_PULSE, OBS_REPLY, OBS_SEND, Checker, Endpoint,
                               Observation)
-from keel.sim.kct import parse_kct
-from keel.sim.kst import parse_kst
-from keel.sim.model import Simulation
+from trace_qnx.sim.kct import parse_kct
+from trace_qnx.sim.kst import parse_kst
+from trace_qnx.sim.model import Simulation
 
 ENGINE = PROJECT_DIR / "target" / "engine"
 
 DRIVER_C = r"""
-/* Replays an observation script through libkeel-engine and prints every event as JSON. */
+/* Replays an observation script through libtrace-engine and prints every event as JSON. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "keel_engine.h"
+#include "trc_engine.h"
 
-static void emit(void *ctx, const keel_event *ev)
+static void emit(void *ctx, const trc_event *ev)
 {
     static char buf[16384];
     (void)ctx;
-    if (keel_event_to_json(ev, "parity", buf, sizeof buf) < sizeof buf)
+    if (trc_event_to_json(ev, "parity", buf, sizeof buf) < sizeof buf)
         printf("%s\n", buf);
 }
 
@@ -66,7 +66,7 @@ static size_t unhex(const char *h, unsigned char *out, size_t cap)
     return n;
 }
 
-static void endpoint(keel_endpoint *e, const char *comp, long pid, long tid, long prio)
+static void endpoint(trc_endpoint *e, const char *comp, long pid, long tid, long prio)
 {
     memset(e, 0, sizeof *e);
     if (strcmp(comp, "-") != 0)
@@ -81,9 +81,9 @@ int main(int argc, char **argv)
     static char text[1 << 20], line[16384];
     static unsigned char data[8192], reply[1024];
     char err[256];
-    keel_contracts *c = NULL;
-    keel_checker *k;
-    keel_checker_stats st;
+    trc_contracts *c = NULL;
+    trc_checker *k;
+    trc_checker_stats st;
     size_t n;
     FILE *f;
 
@@ -91,37 +91,37 @@ int main(int argc, char **argv)
         return 2;
     n = fread(text, 1, sizeof text - 1, f);
     fclose(f);
-    if (keel_contracts_parse(text, n, &c, err, sizeof err) != 0) {
+    if (trc_contracts_parse(text, n, &c, err, sizeof err) != 0) {
         fprintf(stderr, "KCT rejected: %s\n", err);
         return 1;
     }
-    k = keel_checker_new(c, 1, emit, NULL);
+    k = trc_checker_new(c, 1, emit, NULL);
     if ((f = fopen(argv[2], "rb")) == NULL)
         return 2;
     while (fgets(line, sizeof line, f) != NULL) {
         char kind[4], service[160], sc[80], dc[80], hex[8192];
         unsigned long long t, corr;
         long status, code, value, sp, stid, sprio, dp, dtid, dprio;
-        keel_observation o;
+        trc_observation o;
         if (line[0] == 'T') {
             sscanf(line, "T %llu", &t);
-            keel_checker_tick(k, (uint64_t)t);
+            trc_checker_tick(k, (uint64_t)t);
             continue;
         }
         if (line[0] == 'X') {
             long pid;
             sscanf(line, "X %ld", &pid);
-            keel_checker_sender_exited(k, (int32_t)pid);
+            trc_checker_sender_exited(k, (int32_t)pid);
             continue;
         }
         if (line[0] == 'B') {
             int si, len;
-            char mid[KEEL_NAME_MAX];
+            char mid[TRC_NAME_MAX];
             size_t i;
             sscanf(line, "B %159s %8191s", service, hex);
             n = unhex(hex, data, sizeof data);
-            si = keel_contracts_find_service(c, service);
-            len = keel_contracts_build_stub_reply(c, (size_t)si, data, n, reply, sizeof reply, mid);
+            si = trc_contracts_find_service(c, service);
+            len = trc_contracts_build_stub_reply(c, (size_t)si, data, n, reply, sizeof reply, mid);
             printf("{\"stub\":%d,\"msg_id\":\"%s\",\"hex\":\"", len, len > 0 ? mid : "");
             for (i = 0; len > 0 && i < (size_t)len; i++)
                 printf("%02x", reply[i]);
@@ -133,8 +133,8 @@ int main(int argc, char **argv)
                    dc, &dp, &dtid, &dprio, hex) != 16)
             return 3;
         memset(&o, 0, sizeof o);
-        o.kind = kind[0] == 'S' ? KEEL_OBS_SEND : kind[0] == 'R' ? KEEL_OBS_REPLY :
-                 kind[0] == 'P' ? KEEL_OBS_PULSE : KEEL_OBS_ERROR;
+        o.kind = kind[0] == 'S' ? TRC_OBS_SEND : kind[0] == 'R' ? TRC_OBS_REPLY :
+                 kind[0] == 'P' ? TRC_OBS_PULSE : TRC_OBS_ERROR;
         o.t_ns = (uint64_t)t;
         strncpy(o.service, service, sizeof o.service - 1);
         endpoint(&o.src, sc, sp, stid, sprio);
@@ -146,15 +146,15 @@ int main(int argc, char **argv)
         n = unhex(hex, data, sizeof data);
         o.data = n ? data : NULL;
         o.len = n;
-        keel_checker_observe(k, &o);
+        trc_checker_observe(k, &o);
     }
     fclose(f);
-    keel_checker_get_stats(k, &st);
+    trc_checker_get_stats(k, &st);
     printf("{\"stats\":[%llu,%llu,%llu,%llu,%llu]}\n", (unsigned long long)st.msgs,
            (unsigned long long)st.replies, (unsigned long long)st.pulses,
            (unsigned long long)st.violations_error, (unsigned long long)st.violations_warning);
-    keel_checker_free(k);
-    keel_contracts_free(c);
+    trc_checker_free(k);
+    trc_contracts_free(c);
     return 0;
 }
 """
@@ -177,7 +177,7 @@ def _zig() -> str | None:
 def driver(tmp_path_factory) -> Path:
     zig = _zig()
     if zig is None:
-        pytest.skip("zig is not installed; cannot build libkeel-engine on the host")
+        pytest.skip("zig is not installed; cannot build libtrace-engine on the host")
     out = tmp_path_factory.mktemp("parity")
     src = out / "parity_driver.c"
     src.write_text(DRIVER_C, encoding="utf-8")
@@ -271,7 +271,7 @@ def _assert_same(c_events: list[dict], py_events: list[dict]) -> None:
 
 
 def _recording(scenario_name: str) -> tuple[str, list]:
-    from keel.workspace import Workspace
+    from trace_qnx.workspace import Workspace
     ws = Workspace(EXAMPLES_DIR)
     entry = ws.scenario(scenario_name)
     assert entry is not None and entry.result.ok
@@ -626,16 +626,16 @@ def test_saturating_time_arithmetic_matches_the_engine(driver, tmp_path):
     init = struct.pack("<HH", 0x2000, 1)
     ack = struct.pack("<HHI", 0x2081, 0, 0)
     items = [
-        ("obs", Observation(OBS_SEND, UINT64_MAX - 1000, "keel_demo/brake_ctrl", CLIENT, SERVER,
+        ("obs", Observation(OBS_SEND, UINT64_MAX - 1000, "trace_demo/brake_ctrl", CLIENT, SERVER,
                             corr=1, data=init)),
         ("tick", 1000),                     # a wrapped deadline would fire here
         ("tick", UINT64_MAX),               # the saturated one fires here
-        ("obs", Observation(OBS_SEND, 5, "keel_demo/brake_ctrl", CLIENT, SERVER, corr=2, data=init)),
-        ("obs", Observation(OBS_REPLY, UINT64_MAX, "keel_demo/brake_ctrl", CLIENT, SERVER, corr=2,
+        ("obs", Observation(OBS_SEND, 5, "trace_demo/brake_ctrl", CLIENT, SERVER, corr=2, data=init)),
+        ("obs", Observation(OBS_REPLY, UINT64_MAX, "trace_demo/brake_ctrl", CLIENT, SERVER, corr=2,
                             data=ack)),
-        ("obs", Observation(OBS_PULSE, 0, "keel_demo/fusion", CLIENT, pulse_code=1)),
-        ("obs", Observation(OBS_PULSE, UINT64_MAX, "keel_demo/fusion", CLIENT, pulse_code=1)),
-        ("obs", Observation(OBS_PULSE, UINT64_MAX - 5, "keel_demo/fusion", CLIENT, pulse_code=1)),
+        ("obs", Observation(OBS_PULSE, 0, "trace_demo/fusion", CLIENT, pulse_code=1)),
+        ("obs", Observation(OBS_PULSE, UINT64_MAX, "trace_demo/fusion", CLIENT, pulse_code=1)),
+        ("obs", Observation(OBS_PULSE, UINT64_MAX - 5, "trace_demo/fusion", CLIENT, pulse_code=1)),
         ("tick", UINT64_MAX),
     ]
     c_events = _run_c(driver, kct, items, tmp_path)

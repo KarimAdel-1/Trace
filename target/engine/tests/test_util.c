@@ -37,7 +37,7 @@ void run_test(const char *name, void (*fn)(void))
 const char *const DEMO_KCT =
     "kct 1\n"
     "# Brake-by-wire demo contracts (see docs/ARCHITECTURE.md section 5)\n"
-    "service keel_demo/brake_ctrl brake_ctrl\n"
+    "service trace_demo/brake_ctrl brake_ctrl\n"
     "msg BRAKE_INIT type 0x2000 size 4 4 reply BRAKE_ACK within_us 5000\n"
     "field BRAKE_INIT version u16 2 eq 1\n"
     "msg BRAKE_REQ type 0x2001 size 16 16 reply BRAKE_ACK within_us 5000 min_prio 15\n"
@@ -55,7 +55,7 @@ const char *const DEMO_KCT =
     "trans armed BRAKE_REQ armed\n"
     "end\n"
     "\n"
-    "service keel_demo/fusion fusion\n"
+    "service trace_demo/fusion fusion\n"
     "msg RADAR_FRAME type 0x1001 size 16 16 reply RADAR_ACK within_us 2000\n"
     "field RADAR_FRAME seq u32 4 monotonic\n"
     "field RADAR_FRAME range_m f32 8 range 0 250\n"
@@ -70,11 +70,11 @@ const char *const DEMO_KCT =
     "pulse WAKE code 5\n"
     "end\n";
 
-keel_contracts *parse_ok(const char *text)
+trc_contracts *parse_ok(const char *text)
 {
-    keel_contracts *c = NULL;
+    trc_contracts *c = NULL;
     char err[256];
-    int rc = keel_contracts_parse(text, strlen(text), &c, err, sizeof err);
+    int rc = trc_contracts_parse(text, strlen(text), &c, err, sizeof err);
     t_checks++;
     if (rc != 0 || c == NULL) {
         t_fail(__FILE__, __LINE__, "parse failed: %s%s", err, "");
@@ -86,14 +86,14 @@ keel_contracts *parse_ok(const char *text)
 const char *parse_err(const char *text)
 {
     static char err[512];
-    keel_contracts *c = (keel_contracts *)1;
+    trc_contracts *c = (trc_contracts *)1;
     int rc;
     err[0] = '\0';
-    rc = keel_contracts_parse(text, strlen(text), &c, err, sizeof err);
+    rc = trc_contracts_parse(text, strlen(text), &c, err, sizeof err);
     t_checks++;
     if (rc != -1 || c != NULL) {
         t_fail(__FILE__, __LINE__, "parse unexpectedly succeeded:\n%s%s", text, "");
-        keel_contracts_free(c);
+        trc_contracts_free(c);
     }
     return err;
 }
@@ -118,10 +118,10 @@ void put_f32(unsigned char *p, float v)
     put_u32(p, r);
 }
 
-keel_observation obs_make(keel_obs_kind kind, const char *service, uint64_t corr, uint64_t t_ns,
+trc_observation obs_make(trc_obs_kind kind, const char *service, uint64_t corr, uint64_t t_ns,
                           const void *data, size_t len)
 {
-    keel_observation o;
+    trc_observation o;
     memset(&o, 0, sizeof o);
     o.kind = kind;
     o.t_ns = t_ns;
@@ -145,7 +145,7 @@ keel_observation obs_make(keel_obs_kind kind, const char *service, uint64_t corr
 void cap_init(capture *c)
 {
     memset(c, 0, sizeof *c);
-    c->ev = (keel_event *)calloc(CAP_MAX, sizeof *c->ev);
+    c->ev = (trc_event *)calloc(CAP_MAX, sizeof *c->ev);
     if (c->ev == NULL) {
         fprintf(stderr, "out of memory\n");
         exit(2);
@@ -163,11 +163,11 @@ void cap_reset(capture *c)
     c->n = 0;
 }
 
-void cap_emit(void *ctx, const keel_event *ev)
+void cap_emit(void *ctx, const trc_event *ev)
 {
     capture *c = (capture *)ctx;
     static char json[8192];
-    size_t n = keel_event_to_json(ev, "test-run_1", json, sizeof json);
+    size_t n = trc_event_to_json(ev, "test-run_1", json, sizeof json);
 
     if (n >= sizeof json || !json_valid(json)) {
         c->json_bad++;
@@ -184,12 +184,12 @@ size_t cap_count_rule(const capture *c, const char *rule)
 {
     size_t i, n = 0;
     for (i = 0; i < c->n; i++)
-        if (c->ev[i].kind == KEEL_EV_VIOLATION && (rule == NULL || strcmp(c->ev[i].rule, rule) == 0))
+        if (c->ev[i].kind == TRC_EV_VIOLATION && (rule == NULL || strcmp(c->ev[i].rule, rule) == 0))
             n++;
     return n;
 }
 
-size_t cap_count_kind(const capture *c, keel_event_kind kind)
+size_t cap_count_kind(const capture *c, trc_event_kind kind)
 {
     size_t i, n = 0;
     for (i = 0; i < c->n; i++)
@@ -198,16 +198,16 @@ size_t cap_count_kind(const capture *c, keel_event_kind kind)
     return n;
 }
 
-const keel_event *cap_find_rule(const capture *c, const char *rule)
+const trc_event *cap_find_rule(const capture *c, const char *rule)
 {
     size_t i;
     for (i = 0; i < c->n; i++)
-        if (c->ev[i].kind == KEEL_EV_VIOLATION && strcmp(c->ev[i].rule, rule) == 0)
+        if (c->ev[i].kind == TRC_EV_VIOLATION && strcmp(c->ev[i].rule, rule) == 0)
             return &c->ev[i];
     return NULL;
 }
 
-const keel_event *cap_last_kind(const capture *c, keel_event_kind kind)
+const trc_event *cap_last_kind(const capture *c, trc_event_kind kind)
 {
     size_t i = c->n;
     while (i-- > 0)
@@ -221,7 +221,7 @@ void cap_dump(const capture *c)
     size_t i;
     static char json[8192];
     for (i = 0; i < c->n; i++) {
-        keel_event_to_json(&c->ev[i], "dump", json, sizeof json);
+        trc_event_to_json(&c->ev[i], "dump", json, sizeof json);
         fprintf(stderr, "    %s\n", json);
     }
 }

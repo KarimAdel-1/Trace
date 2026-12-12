@@ -43,7 +43,7 @@ export function RunActions({ runId, scenario, target, failed, traceAvailable, fi
         <FileText size={13} /> Report
       </a>
       {traceAvailable && !simulated && (
-        <a className="btn btn-sm" href={urls?.trace} download={`${runId}.kev`} title="QNX kernel event trace with Keel's scenario markers, for System Profiler">
+        <a className="btn btn-sm" href={urls?.trace} download={`${runId}.kev`} title="QNX kernel event trace with Trace's scenario markers, for System Profiler">
           <Download size={13} /> Trace .kev
         </a>
       )}
@@ -117,7 +117,7 @@ function RegressionDialog({ runId, scenario, target, onClose }: {
       {!result ? (
         <>
           <p className="muted" style={{ margin: 0 }}>
-            Keel writes a scenario with the same contracts, launch set, stubs and faults as <span className="mono">{scenario}</span>,
+            Trace writes a scenario with the same contracts, launch set, stubs and faults as <span className="mono">{scenario}</span>,
             and asserts that the violations observed in run <span className="mono">{runId}</span> do not recur. It fails while the
             defect is present and passes once it is fixed.
           </p>

@@ -1,8 +1,8 @@
 """Simulator: agent protocol conformance (PROTOCOL.md section 4), event stream invariants
 (section 5), the demo stories, faults, stubs, replay, determinism and the KCT/KST parsers.
 
-The protocol tests talk to :class:`keel.sim.SimulatorServer` over a raw socket, so they check the
-wire format itself rather than what ``keel.client`` makes of it.
+The protocol tests talk to :class:`trace_qnx.sim.SimulatorServer` over a raw socket, so they check the
+wire format itself rather than what ``trace_qnx.client`` makes of it.
 """
 
 from __future__ import annotations
@@ -17,15 +17,15 @@ from collections import Counter
 import pytest
 
 from conftest import EXAMPLES_DIR
-from keel.sim import SimulatorServer
-from keel.sim.checker import fmt_dur, format_value
-from keel.sim.kct import KctError, parse_kct
-from keel.sim.kst import KstError, parse_kst
-from keel.sim.model import TRACE_PLACEHOLDER, parse_flags, world
+from trace_qnx.sim import SimulatorServer
+from trace_qnx.sim.checker import fmt_dur, format_value
+from trace_qnx.sim.kct import KctError, parse_kct
+from trace_qnx.sim.kst import KstError, parse_kst
+from trace_qnx.sim.model import TRACE_PLACEHOLDER, parse_flags, world
 
 # The KCT example from PROTOCOL.md section 2, plus the fusion service.
 KCT = """kct 1
-service keel_demo/brake_ctrl brake_ctrl
+service trace_demo/brake_ctrl brake_ctrl
 msg BRAKE_INIT type 0x2000 size 4 4 reply BRAKE_ACK within_us 5000
 field BRAKE_INIT version u16 2 eq 1
 msg BRAKE_REQ type 0x2001 size 16 16 reply BRAKE_ACK within_us 5000 min_prio 15
@@ -41,7 +41,7 @@ state initial idle
 trans idle BRAKE_INIT armed
 trans armed BRAKE_REQ armed
 end
-service keel_demo/fusion radar_fusion
+service trace_demo/fusion radar_fusion
 msg RADAR_FRAME type 0x1001 size 16 16 reply RADAR_ACK within_us 2000
 field RADAR_FRAME seq u32 4 monotonic
 field RADAR_FRAME range_m f32 8 range 0 300
@@ -55,9 +55,9 @@ pulse SENSOR_TICK code 1 period_us 10000 jitter_us 2000
 end
 """
 
-LAUNCH = """launch brake_ctrl 20 1 /tmp/keel/brake_ctrl
-launch fusion - 1 /tmp/keel/fusion {fusion_args}
-launch radar - 1 /tmp/keel/radar
+LAUNCH = """launch brake_ctrl 20 1 /tmp/trace/brake_ctrl
+launch fusion - 1 /tmp/trace/fusion {fusion_args}
+launch radar - 1 /tmp/trace/radar
 {extra}"""
 
 
@@ -71,7 +71,7 @@ def kst(name: str = "proto", duration_ms: int = 400, body: str | None = None, tr
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
-    monkeypatch.setenv("KEEL_SIM_SPEED", "50")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "50")
 
 
 @pytest.fixture
@@ -146,7 +146,7 @@ def wire(sim):
 
 
 def _run(wire: Wire, kst_text: str, run_id: str = "run-1", kct_text: str = KCT) -> list[dict]:
-    assert wire.command("HELLO", "keel/1")["ok"]
+    assert wire.command("HELLO", "trace/1")["ok"]
     assert wire.command("LOAD", body=kct_text)["ok"]
     assert wire.command("SCENARIO", body=kst_text)["ok"]
     assert wire.command("RUN", run_id)["ok"]
@@ -157,7 +157,7 @@ def _run(wire: Wire, kst_text: str, run_id: str = "run-1", kct_text: str = KCT) 
 
 
 def test_hello_reports_a_simulated_qnx_target(wire):
-    ack = wire.command("HELLO", "keel/1")
+    ack = wire.command("HELLO", "trace/1")
     assert ack["ok"] is True
     info = ack["info"]
     assert list(info)[:6] == ["agent", "version", "os", "release", "arch", "hostname"]
@@ -165,7 +165,7 @@ def test_hello_reports_a_simulated_qnx_target(wire):
 
 
 def test_every_command_gets_exactly_one_ack(wire):
-    assert wire.command("HELLO", "keel/2")["ok"] is False          # unsupported protocol
+    assert wire.command("HELLO", "trace/2")["ok"] is False          # unsupported protocol
     assert wire.command("LOAD", body=KCT) == {"kind": "ack", "cmd": "LOAD", "ok": True,
                                               "detail": "2 services"}
     bad = wire.command("LOAD", body="kct 1\nservice a b\nmsg X type 0x10 size 2 2\nfield X v u24 0\nend\n")
@@ -223,7 +223,7 @@ def test_wire_lines_are_compact_utf8_json(sim):
     sock = socket.create_connection(("127.0.0.1", sim.port), timeout=20)
     try:
         payload = KCT.encode()
-        sock.sendall(b"HELLO keel/1\n" + f"LOAD {len(payload)}\n".encode() + payload)
+        sock.sendall(b"HELLO trace/1\n" + f"LOAD {len(payload)}\n".encode() + payload)
         data = b""
         while data.count(b"\n") < 2:
             data += sock.recv(4096)
@@ -234,7 +234,7 @@ def test_wire_lines_are_compact_utf8_json(sim):
 
 
 def test_events_reach_the_host_paced_in_real_time(monkeypatch, wire):
-    monkeypatch.setenv("KEEL_SIM_SPEED", "1")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "1")
     t0 = time.monotonic()
     evs = _run(wire, kst(duration_ms=300))
     assert time.monotonic() - t0 >= 0.28
@@ -242,10 +242,10 @@ def test_events_reach_the_host_paced_in_real_time(monkeypatch, wire):
 
 
 def test_stop_ends_the_run_early_and_status_reports_it(monkeypatch, sim):
-    monkeypatch.setenv("KEEL_SIM_SPEED", "1")
+    monkeypatch.setenv("TRACE_SIM_SPEED", "1")
     w = Wire(sim.port)
     try:
-        w.command("HELLO", "keel/1")
+        w.command("HELLO", "trace/1")
         w.command("LOAD", body=KCT)
         w.command("SCENARIO", body=kst(duration_ms=20_000))
         w.command("RUN", "long-run")
@@ -279,13 +279,13 @@ def test_trace_events_and_placeholder_blob(wire):
     assert [t["state"] for t in traces] == ["started", "stopped"]
     assert traces[0]["path"] == traces[1]["path"] and traces[0]["path"].endswith("run-1.kev")
     assert traces[1]["nbytes"] == len(TRACE_PLACEHOLDER)
-    # Real keel-agent order: ack, trace_blob header line, then exactly nbytes raw bytes.
+    # Real trace-agent order: ack, trace_blob header line, then exactly nbytes raw bytes.
     wire.send("FETCH_TRACE run-1")
     assert wire.ack("FETCH_TRACE")["ok"] is True
     head = wire.line()
     assert head["kind"] == "trace_blob" and head["run_id"] == "run-1"
     blob = wire.raw(head["nbytes"])
-    assert blob == TRACE_PLACEHOLDER and blob.startswith(b"KEEL-SIM-NOT-A-KEV")
+    assert blob == TRACE_PLACEHOLDER and blob.startswith(b"TRACE-SIM-NOT-A-KEV")
     assert wire.command("STATUS")["ok"] is True       # the session is still in sync
 
 
@@ -314,7 +314,7 @@ def _violations(evs: list[dict]) -> Counter:
 
 
 def _story(wire: Wire, name: str) -> list[dict]:
-    from keel.workspace import Workspace
+    from trace_qnx.workspace import Workspace
     ws = Workspace(EXAMPLES_DIR)
     entry = ws.scenario(name)
     assert entry is not None and entry.result.ok
@@ -370,10 +370,10 @@ def test_priority_overcorrected_starves_the_radar_path(wire):
 
 
 def test_scenario_verdicts_match_the_target():
-    from keel.workspace import Workspace
-    from keel.sim.kct import parse_kct
-    from keel.sim.kst import parse_kst
-    from keel.sim.model import Simulation
+    from trace_qnx.workspace import Workspace
+    from trace_qnx.sim.kct import parse_kct
+    from trace_qnx.sim.kst import parse_kst
+    from trace_qnx.sim.model import Simulation
     ws = Workspace(EXAMPLES_DIR)
     expected = {"priority_inversion": {("prio.min", "BRAKE_REQ"), ("timing.reply_within", "BRAKE_REQ")},
                 "priority_overcorrected": {("timing.reply_within", "RADAR_FRAME")},
@@ -390,10 +390,10 @@ def test_scenario_verdicts_match_the_target():
 
 @pytest.mark.parametrize("prio", ["16", "31", "34", "35", "40"])
 def test_fusion_priority_above_the_hog_meets_the_deadline(wire, prio):
-    from keel.workspace import Workspace
+    from trace_qnx.workspace import Workspace
     ws = Workspace(EXAMPLES_DIR)
     entry = ws.scenario("priority_inversion")
-    text = entry.result.kst.replace("/tmp/keel/fusion -p 10", f"/tmp/keel/fusion -p {prio}")
+    text = entry.result.kst.replace("/tmp/trace/fusion -p 10", f"/tmp/trace/fusion -p {prio}")
     assert text != entry.result.kst
     evs = _run(wire, text, kct_text=ws.bundle_kct(entry.result.model["contracts"]))
     rules = _violations(evs)
@@ -433,7 +433,7 @@ def test_stubbed_service_is_answered_from_the_contract(wire):
     stubbed = [e for e in evs if e["kind"] == "component" and e["state"] == "stubbed"]
     assert [s["comp"] for s in stubbed] == ["brake_ctrl"]
     stub_replies = [e for e in evs if e["kind"] == "stub_reply"]
-    assert stub_replies and all(e["service"] == "keel_demo/brake_ctrl" for e in stub_replies)
+    assert stub_replies and all(e["service"] == "trace_demo/brake_ctrl" for e in stub_replies)
     reqs = {e["corr"]: e for e in evs if e["kind"] == "msg" and e["msg_id"] == "BRAKE_REQ"}
     checked = 0
     for sr in stub_replies:
@@ -467,7 +467,7 @@ def _fault_run(wire: Wire, fault_line: str, duration_ms: int = 600) -> list[dict
 
 
 def test_drop_fault_fails_the_send_with_etimedout(wire):
-    evs = _fault_run(wire, "fault 200 drop keel_demo/brake_ctrl BRAKE_REQ - 1")
+    evs = _fault_run(wire, "fault 200 drop trace_demo/brake_ctrl BRAKE_REQ - 1")
     fault = next(e for e in evs if e["kind"] == "fault")
     rep = next(e for e in evs if e["kind"] == "reply" and e["corr"] == fault["corr"])
     assert rep["status"] == -260 and rep["latency_ns"] == 5_000_000
@@ -476,7 +476,7 @@ def test_drop_fault_fails_the_send_with_etimedout(wire):
 
 
 def test_corrupt_fault_overwrites_the_field(wire):
-    evs = _fault_run(wire, "fault 200 corrupt keel_demo/brake_ctrl BRAKE_REQ 42.5 2 decel_mps2")
+    evs = _fault_run(wire, "fault 200 corrupt trace_demo/brake_ctrl BRAKE_REQ 42.5 2 decel_mps2")
     faults = [e for e in evs if e["kind"] == "fault"]
     assert len(faults) == 2 and all(f["field"] == "decel_mps2" and f["value"] == 42.5 for f in faults)
     bad = [e for e in evs if e["kind"] == "violation" and e["rule"] == "field.range"]
@@ -484,7 +484,7 @@ def test_corrupt_fault_overwrites_the_field(wire):
 
 
 def test_duplicate_fault_sends_twice_and_breaks_monotonic_seq(wire):
-    evs = _fault_run(wire, "fault 200 duplicate keel_demo/brake_ctrl BRAKE_REQ - 1")
+    evs = _fault_run(wire, "fault 200 duplicate trace_demo/brake_ctrl BRAKE_REQ - 1")
     fault = next(e for e in evs if e["kind"] == "fault")
     first = next(e for e in evs if e["kind"] == "msg" and e["corr"] == fault["corr"])
     copies = [e for e in evs if e["kind"] == "msg" and e["payload_hex"] == first["payload_hex"]]
@@ -493,7 +493,7 @@ def test_duplicate_fault_sends_twice_and_breaks_monotonic_seq(wire):
 
 
 def test_count_zero_faults_every_matching_message(wire):
-    evs = _fault_run(wire, "fault 300 delay_us keel_demo/fusion * 100 0", duration_ms=500)
+    evs = _fault_run(wire, "fault 300 delay_us trace_demo/fusion * 100 0", duration_ms=500)
     faults = [e for e in evs if e["kind"] == "fault"]
     frames = [e for e in evs if e["kind"] == "msg" and e["msg_id"] == "RADAR_FRAME"
               and e["t_ns"] >= 300_000_000]
@@ -501,8 +501,8 @@ def test_count_zero_faults_every_matching_message(wire):
 
 
 def test_unobserved_components_are_not_faulted_or_recorded(wire):
-    body = ("launch brake_ctrl 20 1 /tmp/keel/brake_ctrl\nlaunch fusion - 1 /tmp/keel/fusion\n"
-            "launch radar - 0 /tmp/keel/radar\nfault 0 delay_us keel_demo/fusion * 100 0")
+    body = ("launch brake_ctrl 20 1 /tmp/trace/brake_ctrl\nlaunch fusion - 1 /tmp/trace/fusion\n"
+            "launch radar - 0 /tmp/trace/radar\nfault 0 delay_us trace_demo/fusion * 100 0")
     evs = _run(wire, kst(body=body))
     assert not any(e["kind"] in ("fault", "pulse") for e in evs)
     assert not any(e["kind"] == "msg" and e["msg_id"] == "RADAR_FRAME" for e in evs)
@@ -514,13 +514,13 @@ def test_unobserved_components_are_not_faulted_or_recorded(wire):
 
 def test_sends_are_replayed_by_the_agent(wire):
     payload = struct.pack("<HHIfI", 0x2001, 0, 7, 3.25, 5000).hex()
-    body = (f"launch brake_ctrl 20 1 /tmp/keel/brake_ctrl\nsend 100000 keel_demo/brake_ctrl "
-            f"{struct.pack('<HH', 0x2000, 1).hex()}\nsend 150000 keel_demo/brake_ctrl {payload}\n"
-            f"send 1000 keel_demo/brake_ctrl {payload}")
+    body = (f"launch brake_ctrl 20 1 /tmp/trace/brake_ctrl\nsend 100000 trace_demo/brake_ctrl "
+            f"{struct.pack('<HH', 0x2000, 1).hex()}\nsend 150000 trace_demo/brake_ctrl {payload}\n"
+            f"send 1000 trace_demo/brake_ctrl {payload}")
     evs = _run(wire, kst(body=body))
     sent = [e for e in evs if e["kind"] == "msg"]
     assert [e["msg_id"] for e in sent] == ["BRAKE_INIT", "BRAKE_REQ"]
-    assert all(e["src"]["comp"] == "keel-replay" for e in sent)
+    assert all(e["src"]["comp"] == "trace-replay" for e in sent)
     assert sent[1]["decoded"] == {"seq": 7, "decel_mps2": 3.25, "deadline_us": 5000}
     assert sent[0]["t_ns"] == 100_000_000 and sent[1]["t_ns"] == 150_000_000
     assert any(e["kind"] == "log" and "not attached" in e["text"] for e in evs)   # the 1 ms send
@@ -540,7 +540,7 @@ def test_runs_are_deterministic_per_scenario_name(sim):
         w = Wire(sim.port)
         try:
             return _run(w, kst(name=name, fusion_args="-p 10",
-                               extra="launch cpu_hog 30 0 /tmp/keel/cpu_hog -p 30 -b 8 -i 100"),
+                               extra="launch cpu_hog 30 0 /tmp/trace/cpu_hog -p 30 -b 8 -i 100"),
                         run_id=run_id)
         finally:
             w.close()
@@ -554,7 +554,7 @@ def test_runs_are_deterministic_per_scenario_name(sim):
 
 def test_kct_parser_matches_the_engine_value_model():
     contracts = parse_kct(KCT)
-    svc = contracts.service("keel_demo/brake_ctrl")
+    svc = contracts.service("trace_demo/brake_ctrl")
     req = svc.messages["BRAKE_REQ"]
     assert (req.type, req.size_min, req.reply, req.within_us, req.min_prio) == (0x2001, 16, "BRAKE_ACK", 5000, 15)
     rng = req.field_named("decel_mps2").range
@@ -584,9 +584,9 @@ def test_kct_parser_rejects_bad_text(text, error):
 
 def test_kst_parser_reads_every_directive():
     sc = parse_kst("kst 1\nname demo\nduration_ms 1500\ntrace on\n"
-                   "launch fusion - 0 /tmp/keel/fusion -p 10 --clamp-bug\nstub keel_demo/brake_ctrl\n"
-                   "fault 2000 corrupt keel_demo/brake_ctrl BRAKE_REQ 12.5 0 decel_mps2\n"
-                   "mark 10 hello world\nsend 500 keel_demo/brake_ctrl 0120\n"
+                   "launch fusion - 0 /tmp/trace/fusion -p 10 --clamp-bug\nstub trace_demo/brake_ctrl\n"
+                   "fault 2000 corrupt trace_demo/brake_ctrl BRAKE_REQ 12.5 0 decel_mps2\n"
+                   "mark 10 hello world\nsend 500 trace_demo/brake_ctrl 0120\n"
                    "expect max_latency_us BRAKE_REQ 5000\nend\n")
     assert (sc.name, sc.duration_ms, sc.trace) == ("demo", 1500, True)
     assert sc.launches[0].args == ["-p", "10", "--clamp-bug"] and sc.launches[0].observe is False

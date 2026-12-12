@@ -1,7 +1,7 @@
-# Keel — Architecture
+# Trace — Architecture
 
-> **Keel**: contract-based integration validation for QNX 8.0 systems.
-> Declare how components are supposed to talk. Keel watches them actually talk on a real QNX target,
+> **Trace**: contract-based integration validation for QNX 8.0 systems.
+> Declare how components are supposed to talk. Trace watches them actually talk on a real QNX target,
 > proves where they disagree with timestamped evidence, stands in for components that don't exist yet,
 > and turns every confirmed failure into a deterministic regression test.
 
@@ -18,21 +18,21 @@ priorities) live in people's heads and header comments.
 QNX already ships excellent *inspection* tools — Momentics debugger/profiler/unit-test/coverage,
 System Profiler for `.kev` kernel traces, the VS Code Toolkit. What none of them provide is a
 **machine-checkable statement of what the integration is supposed to do**, checked continuously
-against the running system, with evidence and regression output. Keel is that layer. It
-complements System Profiler (Keel inserts its scenario markers into the kernel trace and hands you
+against the running system, with evidence and regression output. Trace is that layer. It
+complements System Profiler (Trace inserts its scenario markers into the kernel trace and hands you
 the `.kev`), it does not replace it.
 
-## 2. What Keel does (product surface)
+## 2. What Trace does (product surface)
 
 1. **Contracts** — a YAML contract per service: message types, byte layouts, field constraints
    (eq / range / oneof / monotonic), sizes, reply type, reply deadline, minimum sender priority,
    pulse periods and jitter, and a protocol state machine (legal message order).
-2. **Observe on target** — `libkeel-shim.so` is `LD_PRELOAD`ed into unmodified component binaries.
+2. **Observe on target** — `libtrace-shim.so` is `LD_PRELOAD`ed into unmodified component binaries.
    It interposes `name_attach`, `name_open`, `MsgSend*`, `MsgReceive*`, `MsgReply*`, `MsgSendPulse*`
    and records every message with `CLOCK_MONOTONIC` timestamps, pid/tid, priority, and payload into
    a shared-memory ring. No proxy hop, so measured latency is the real latency.
-3. **Check deterministically** — `keel-agent` drains the rings and feeds observations into the
-   portable C contract engine (`libkeel-engine`), which emits evidence events and violations.
+3. **Check deterministically** — `trace-agent` drains the rings and feeds observations into the
+   portable C contract engine (`libtrace-engine`), which emits evidence events and violations.
    Pass/fail is pure deterministic code. AI never decides an outcome.
 4. **Stub missing components** — if a scenario says `stub brake_ctrl`, the agent `name_attach`es that
    service itself and replies exactly as the contract says, so integration can start before every
@@ -41,14 +41,14 @@ the `.kev`), it does not replace it.
    times, to prove that timing and error handling hold up.
 6. **Kernel-trace correlation** — the agent can run `tracelogger` during a run and inserts
    `TraceEvent()` user string events for every scenario step and violation, so the `.kev` opened in
-   System Profiler lines up with Keel's evidence.
+   System Profiler lines up with Trace's evidence.
 7. **Evidence & regression** — every run is stored (SQLite) with all events. A failing run becomes a
    regression scenario in one click: same launch set, same faults, same recorded input sequence
    (replayed deterministically by the agent), with `expect` assertions.
-8. **Keel Studio** — a polished local web app: contract registry, live swimlane timeline of
+8. **Trace Studio** — a polished local web app: contract registry, live swimlane timeline of
    message traffic with latency-vs-deadline bars, violation inspector with raw bytes and decoded
    fields, run history and diffs, regression generator, HTML evidence report export.
-9. **AI assist (optional, clearly labelled)** — Claude drafts contracts from requirements text or a
+9. **AI assist (optional, clearly labelled)** — an OpenAI model drafts contracts from requirements text or a
    C header, and writes a failure explanation whose every claim cites evidence event sequence numbers
    and carries a confidence label. Never the source of truth.
 
@@ -57,19 +57,19 @@ the `.kev`), it does not replace it.
 ```
  HOST (Windows/Linux/macOS)                          TARGET (QNX 8.0: QEMU x86_64 or RPi 5 aarch64)
  ┌───────────────────────────────┐   TCP :7878     ┌─────────────────────────────────────────────┐
- │ keel CLI (Python)             │  line protocol  │ keel-agent                                   │
+ │ trace CLI (Python)             │  line protocol  │ trace-agent                                   │
  │  compile YAML → KCT / KST     │ ─────────────►  │  control thread (TCP)                        │
  │  run / regress / report       │ ◄─────────────  │  ring drain thread (high prio)               │
- │ keel server (HTTP :8787, SSE) │  JSON-lines     │  libkeel-engine (contract checker)           │
- │ Keel Studio (React, static)   │  evidence       │  stub servers (name_attach + MsgReceive)     │
+ │ trace server (HTTP :8787, SSE) │  JSON-lines     │  libtrace-engine (contract checker)           │
+ │ Trace Studio (React, static)   │  evidence       │  stub servers (name_attach + MsgReceive)     │
  │ SQLite evidence store         │                 │  scenario executor (posix_spawn + faults)    │
- │ AI assist (Claude, optional)  │                 │  tracelogger + TraceEvent markers            │
- │ Simulator (same protocol)     │                 │        ▲ shm rings (/keel_ring_<pid>)         │
- └───────────────────────────────┘                 │  components + LD_PRELOAD=libkeel-shim.so     │
+ │ AI assist (OpenAI, optional)  │                 │  tracelogger + TraceEvent markers            │
+ │ Simulator (same protocol)     │                 │        ▲ shm rings (/trc_ring_<pid>)         │
+ └───────────────────────────────┘                 │  components + LD_PRELOAD=libtrace-shim.so     │
                                                    └─────────────────────────────────────────────┘
 ```
 
-The **simulator** (`keel sim`) speaks the exact agent protocol so the host and Studio can be
+The **simulator** (`trace sim`) speaks the exact agent protocol so the host and Studio can be
 developed and demonstrated without a target. Anything produced by the simulator is labelled
 `SIMULATED` everywhere (event field `"simulated": true`, Studio banner, report watermark).
 
@@ -81,21 +81,21 @@ project/
   docs/            ARCHITECTURE.md  PROTOCOL.md  (+ QNX_SETUP.md, DEMO.md, SUBMISSION.md)
   target/
     Makefile  common.mk           # qcc builds for x86_64 and aarch64le; `make host-test` uses zig cc
-    engine/include/keel_engine.h  # FROZEN public API (see file)
+    engine/include/trc_engine.h  # FROZEN public API (see file)
     engine/src/*.c                # pure C99, no OS calls; host-testable
     engine/tests/*.c              # unit tests, run on host with zig cc
-    agent/*.c                     # keel-agent (QNX)
-    shim/*.c                      # libkeel-shim.so (QNX, LD_PRELOAD)
-    common/keel_ring.h            # shm ring layout shared by shim and agent
+    agent/*.c                     # trace-agent (QNX)
+    shim/*.c                      # libtrace-shim.so (QNX, LD_PRELOAD)
+    common/trc_ring.h            # shm ring layout shared by shim and agent
     demo/*.c                      # brake-by-wire demo components (QNX)
     compat/                       # minimal QNX API stub headers for host syntax-checking ONLY
   host/
     pyproject.toml
-    keel/                          # Python package (>=3.10)
+    trace/                          # Python package (>=3.10)
       cli.py  contracts/  scenario/  client.py  store.py  regress.py  report/  server/  sim/  ai/
       server/static/               # built Studio output (committed for zero-setup use)
     tests/
-  studio/                          # React + TypeScript + Vite source for Keel Studio
+  studio/                          # React + TypeScript + Vite source for Trace Studio
   examples/brake-by-wire/{contracts,scenarios}/*.yaml
 ```
 
@@ -107,8 +107,8 @@ below `_IO_MAX` = 0x1FF).
 
 | Service (name_attach) | Process | Role |
 |---|---|---|
-| `keel_demo/fusion` | `fusion` | receives radar frames + sensor tick pulses, computes braking, sends BRAKE_REQ |
-| `keel_demo/brake_ctrl` | `brake_ctrl` | receives BRAKE_INIT then BRAKE_REQ, replies BRAKE_ACK |
+| `trace_demo/fusion` | `fusion` | receives radar frames + sensor tick pulses, computes braking, sends BRAKE_REQ |
+| `trace_demo/brake_ctrl` | `brake_ctrl` | receives BRAKE_INIT then BRAKE_REQ, replies BRAKE_ACK |
 | — (client only) | `radar` | sends RADAR_FRAME to fusion at 50 Hz, SENSOR_TICK pulse to fusion at 100 Hz |
 | — | `cpu_hog` | optional load: spins at a given priority in bursts (`-p 30 -b 8 -i 500` = 8 ms burst every 500 ms) |
 
@@ -139,8 +139,8 @@ Planted, switchable defects (command-line flags) that make the story:
      the real QNX 8.0 kernel showed that it only moves the failure to another interface.
   3. `priority_fixed`, `fusion -p 32`: above the hog (30), below radar (35) → every deadline met.
 
-  Measured on QNX 8.0 under QEMU x86_64 (see the Target verification table in the README):
-  FAIL, FAIL, PASS, in 4 of 4 runs each.
+  Measured on QNX 8.0 under QEMU x86_64 (see the [verification log](VERIFICATION.md)), 20 runs each:
+  acts 1 and 2 fail in 20 of 20, act 3 passes in 16 of 20.
 - `fusion --skip-init`: sends BRAKE_REQ before BRAKE_INIT → `protocol.order`.
 
 ## 6. Engineering principles
@@ -148,7 +148,7 @@ Planted, switchable defects (command-line flags) that make the story:
 - Deterministic core: measurements, assertions, verdicts come from C/Python code with tests.
 - Evidence is immutable: raw payload hex + timestamps stored; AI output stored separately and
   always references evidence `seq` numbers.
-- No safety-certification claims anywhere. Keel produces engineering evidence, not compliance.
+- No safety-certification claims anywhere. Trace produces engineering evidence, not compliance.
 - Portable engine: `target/engine` uses only C99 + `<stdint.h>`, `<stddef.h>`, `<string.h>`,
   `<stdio.h>`, `<stdlib.h>`, `<math.h>`; compiled and tested on the host with `zig cc`.
 - QNX code is checked on the host with `zig cc -fsyntax-only -Itarget/compat` until SDP 8.0 is installed,

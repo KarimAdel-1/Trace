@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Build and run the libkeel-engine unit tests on the host with zig cc.
+  Build and run the libtrace-engine unit tests on the host with zig cc.
 
 .DESCRIPTION
-  The engine is pure C99 (no OS calls), so the same sources that run inside keel-agent on
+  The engine is pure C99 (no OS calls), so the same sources that run inside trace-agent on
   QNX are compiled and tested here:
 
     1. strict build   -std=c99 -Wall -Wextra -Werror -pedantic -O2, run the test suite
@@ -16,7 +16,7 @@
   Exit code 0 iff every build succeeds and every check passes.
 
 .PARAMETER OutDir
-  Where binaries go (default: <temp>/keel_engine_tests). kct-check ends up there too.
+  Where binaries go (default: <temp>/trc_engine_tests). kct-check ends up there too.
 
 .PARAMETER NoSanitize
   Skip the UBSan build (e.g. on a host where zig's sanitizer runtime is unavailable).
@@ -26,7 +26,7 @@
   -FuzzIterations 300000, or run <OutDir>\fuzz_engine.exe <iterations> <seed> directly.
 #>
 param(
-    [string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'keel_engine_tests'),
+    [string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'trc_engine_tests'),
     [switch]$NoSanitize,
     [int]$FuzzIterations = 20000
 )

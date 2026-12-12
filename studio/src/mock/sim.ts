@@ -6,7 +6,7 @@
  * deterministic per run id.
  */
 import type {
-  Endpoint, ExpectationResult, KeelEvent, ReplyEvent, Verdict, ViolationEvent,
+  Endpoint, ExpectationResult, StreamEvent, ReplyEvent, Verdict, ViolationEvent,
 } from '../types';
 import { bytesToHex } from '../lib/hex';
 import type { MockScenarioSpec } from './fixtures';
@@ -44,20 +44,20 @@ class Payload {
   hex(): string { return bytesToHex(this.bytes); }
 }
 
-type Draft = Omit<KeelEvent, 'seq'> & { _id: number; _evidence?: number[] };
+type Draft = Omit<StreamEvent, 'seq'> & { _id: number; _evidence?: number[] };
 
 export const MOCK_TARGET_INFO = {
-  agent: 'keel-sim', version: '0.1.0', os: 'QNX (simulated)', release: '8.0.0', arch: 'x86_64',
-  hostname: 'keel-simulator',
+  agent: 'trace-sim', version: '0.1.0', os: 'QNX (simulated)', release: '8.0.0', arch: 'x86_64',
+  hostname: 'trace-simulator',
 };
 
-const BRAKE_SVC = 'keel_demo/brake_ctrl';
-const FUSION_SVC = 'keel_demo/fusion';
+const BRAKE_SVC = 'trace_demo/brake_ctrl';
+const FUSION_SVC = 'trace_demo/fusion';
 const MS = 1_000_000;
 const US = 1_000;
 
 /** Generate the complete, seq-ordered event list for one run of `spec`. */
-export function generateRun(spec: MockScenarioSpec, runId: string): KeelEvent[] {
+export function generateRun(spec: MockScenarioSpec, runId: string): StreamEvent[] {
   const rnd = mulberry32(hashString(runId + spec.name));
   const jitter = (lo: number, hi: number) => lo + (hi - lo) * rnd();
   const drafts: Draft[] = [];
@@ -77,7 +77,7 @@ export function generateRun(spec: MockScenarioSpec, runId: string): KeelEvent[] 
     : { comp: 'brake_ctrl', pid: pids.brake_ctrl };
 
   push({ kind: 'run_start', t_ns: 0, scenario: spec.name, target: MOCK_TARGET_INFO, contracts: ['radar_fusion', 'brake_ctrl'] });
-  if (spec.trace) push({ kind: 'trace', t_ns: 180 * US, state: 'started', path: `/tmp/keel/${runId}.kev` });
+  if (spec.trace) push({ kind: 'trace', t_ns: 180 * US, state: 'started', path: `/tmp/trace/${runId}.kev` });
   if (spec.stubBrake) push({ kind: 'component', t_ns: 420 * US, comp: 'brake_ctrl', pid: 8_196, state: 'stubbed' });
   else push({ kind: 'component', t_ns: 520 * US, comp: 'brake_ctrl', pid: pids.brake_ctrl, state: 'spawned', priority: 20 });
   push({ kind: 'component', t_ns: 910 * US, comp: 'fusion', pid: pids.fusion, state: 'spawned', priority: spec.fusionPrio });
@@ -142,7 +142,7 @@ export function generateRun(spec: MockScenarioSpec, runId: string): KeelEvent[] 
       kind: 'reply', t_ns: tReply, service: BRAKE_SVC, msg_id: 'BRAKE_ACK', type: 0x2081, size: 8, corr: c,
       latency_ns: ack.lat, status: 0,
       payload_hex: new Payload(8).u16(0, 0x2081).u16(2, ack.status).u32(4, msgId === 'BRAKE_INIT' ? 0 : brakeSeq).hex(),
-      // replies travel server -> client, as libkeel-engine reports them
+      // replies travel server -> client, as libtrace-engine reports them
       decoded: { status: ack.status, seq: msgId === 'BRAKE_INIT' ? 0 : brakeSeq },
       src: { comp: brakeEp.comp, pid: brakeEp.pid, tid: -1, prio: -1 }, dst: { comp: src.comp, pid: src.pid },
     } satisfies Omit<ReplyEvent, 'seq' | 'run_id'>);
@@ -252,17 +252,17 @@ export function generateRun(spec: MockScenarioSpec, runId: string): KeelEvent[] 
     push({ kind: 'component', t_ns: durNs + Math.round(jitter(100, 600)) * US, comp, pid: pids[comp as keyof typeof pids], state: 'exited', exit_status: 0 });
   }
   if (spec.trace) {
-    push({ kind: 'trace', t_ns: tEnd - 100 * US, state: 'stopped', path: `/tmp/keel/${runId}.kev`, nbytes: Math.round(spec.durationMs * 2_300 + jitter(0, 40_000)) });
+    push({ kind: 'trace', t_ns: tEnd - 100 * US, state: 'stopped', path: `/tmp/trace/${runId}.kev`, nbytes: Math.round(spec.durationMs * 2_300 + jitter(0, 40_000)) });
   }
 
   // order by time, assign seqs, resolve evidence references
   drafts.sort((a, b) => a.t_ns - b.t_ns || a._id - b._id);
   const seqOf = new Map<number, number>();
   drafts.forEach((d, i) => seqOf.set(d._id, i + 1));
-  const events: KeelEvent[] = drafts.map((d, i) => {
+  const events: StreamEvent[] = drafts.map((d, i) => {
     const { _id, _evidence, ...rest } = d;
     void _id;
-    const ev = { ...rest, seq: i + 1 } as KeelEvent;
+    const ev = { ...rest, seq: i + 1 } as StreamEvent;
     if (ev.kind === 'violation') (ev as ViolationEvent).evidence = (_evidence ?? []).map((id) => seqOf.get(id) ?? 0).filter(Boolean);
     return ev;
   });
@@ -270,7 +270,7 @@ export function generateRun(spec: MockScenarioSpec, runId: string): KeelEvent[] 
   return events;
 }
 
-export function runEndEvent(events: KeelEvent[], runId: string, t: number, reason: 'duration' | 'stopped' | 'error'): KeelEvent {
+export function runEndEvent(events: StreamEvent[], runId: string, t: number, reason: 'duration' | 'stopped' | 'error'): StreamEvent {
   const stats = { msgs: 0, replies: 0, pulses: 0, violations: 0, max_latency_ns: {} as Record<string, number> };
   const reqOf = new Map<number, string>();
   let last = 0;
@@ -288,7 +288,7 @@ export function runEndEvent(events: KeelEvent[], runId: string, t: number, reaso
 }
 
 /** PROTOCOL.md section 7 verdict rules, mirrored for the mock backend. */
-export function evaluateVerdict(spec: MockScenarioSpec, events: KeelEvent[]): Verdict {
+export function evaluateVerdict(spec: MockScenarioSpec, events: StreamEvent[]): Verdict {
   const violations = events.filter((e): e is ViolationEvent => e.kind === 'violation');
   const match = (v: ViolationEvent, rule?: string, msg?: string) =>
     (!rule || rule === '*' || v.rule === rule) && (!msg || msg === '*' || v.msg_id === msg);

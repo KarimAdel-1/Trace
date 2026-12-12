@@ -20,8 +20,8 @@ build/
 studio/node_modules/
 studio/dist/
 
-# keel workspace runtime data
-.keel/
+# trace workspace runtime data
+.trace/
 
 # secrets
 .env

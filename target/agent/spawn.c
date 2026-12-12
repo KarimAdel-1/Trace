@@ -2,10 +2,10 @@
  * spawn.c - launching, watching and terminating scenario components.
  *
  * Components are started with posix_spawn():
- *   - environment: the agent's, minus any LD_PRELOAD / KEEL_*, plus
+ *   - environment: the agent's, minus any LD_PRELOAD / TRC_*, plus
  *       LD_PRELOAD=<shim>   (only when observe is 1)
- *       KEEL_COMP=<name>    (the shim records under this component name)
- *       KEEL_RUN_ID=<id>
+ *       TRACE_COMP=<name>    (the shim records under this component name)
+ *       TRACE_RUN_ID=<id>
  *   - priority: POSIX_SPAWN_SETSCHEDPARAM when the scenario gives one
  *   - process group: a new one per component, so teardown also reaches grandchildren
  *   - signals: default dispositions and an empty mask (the agent ignores SIGPIPE, and
@@ -38,7 +38,7 @@ extern char **environ;
 
 static int env_skip(const char *e)
 {
-    return strncmp(e, "LD_PRELOAD=", 11) == 0 || strncmp(e, "KEEL_", 5) == 0;
+    return strncmp(e, "LD_PRELOAD=", 11) == 0 || strncmp(e, "TRACE_", sizeof "TRACE_" - 1) == 0;
 }
 
 static char **build_env(const kst_launch *l, const char *run_id)
@@ -59,9 +59,9 @@ static char **build_env(const kst_launch *l, const char *run_id)
         snprintf(buf, sizeof buf, "LD_PRELOAD=%s", g_agent.shim_path);
         env[k++] = strdup(buf);
     }
-    snprintf(buf, sizeof buf, "KEEL_COMP=%s", l->comp);
+    snprintf(buf, sizeof buf, "TRACE_COMP=%s", l->comp);
     env[k++] = strdup(buf);
-    snprintf(buf, sizeof buf, "KEEL_RUN_ID=%s", run_id);
+    snprintf(buf, sizeof buf, "TRACE_RUN_ID=%s", run_id);
     env[k++] = strdup(buf);
     env[k] = NULL;
     for (i = k - (l->observe ? 3u : 2u); i < k; i++)
@@ -225,9 +225,9 @@ void spawn_terminate(run_t *r, spawn_child *kids, size_t n, int grace_ms)
     for (i = 0; i < n; i++)
         if (kids[i].alive && kill(-kids[i].pid, SIGTERM) == -1)
             kill(kids[i].pid, SIGTERM);
-    deadline = keel_mono_ns() + (uint64_t)grace_ms * 1000000u;
-    while (spawn_reap(r, kids, n) > 0 && keel_mono_ns() < deadline)
-        keel_sleep_until(keel_mono_ns() + 10000000u);
+    deadline = trc_mono_ns() + (uint64_t)grace_ms * 1000000u;
+    while (spawn_reap(r, kids, n) > 0 && trc_mono_ns() < deadline)
+        trc_sleep_until(trc_mono_ns() + 10000000u);
 
     for (i = 0; i < n; i++) {
         int status;
@@ -249,7 +249,7 @@ void spawn_terminate(run_t *r, spawn_child *kids, size_t n, int grace_ms)
 typedef struct {
     int    fd;
     int    is_err;
-    char   comp[KEEL_NAME_MAX];
+    char   comp[TRC_NAME_MAX];
     char   line[OUT_LINE_MAX + 1];
     size_t len;
 } out_stream;

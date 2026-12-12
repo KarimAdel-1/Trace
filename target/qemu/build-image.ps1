@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-  Build the Keel QNX 8.0 boot image for QEMU x86_64 (target/qemu/out/keel-x86_64.ifs).
+  Build the Trace QNX 8.0 boot image for QEMU x86_64 (target/qemu/out/trace-x86_64.ifs).
 
 .DESCRIPTION
   1. Builds the target binaries with qcc (make -C target x86_64).
-  2. Runs mkifs from QNX SDP 8.0 on keel-x86_64.build: a RAM-only QNX 8.0 image (about 16 MB)
-     that boots straight into keel-agent on TCP 7878. Boot it with run-qemu.ps1.
+  2. Runs mkifs from QNX SDP 8.0 on trace-x86_64.build: a RAM-only QNX 8.0 image (about 16 MB)
+     that boots straight into trace-agent on TCP 7878. Boot it with run-qemu.ps1.
 
   Requires QNX SDP 8.0. The SDP location defaults to $env:USERPROFILE\qnx800 and can be
   overridden with -Sdp or the QNX_SDP environment variable.
@@ -29,8 +29,8 @@ $qt   = Join-Path $Sdp 'target\qnx\x86_64'
 $bin  = Join-Path $target 'build\x86_64'
 $search = @($bin, "$qt\boot\sys", "$qt\sbin", "$qt\usr\sbin", "$qt\bin", "$qt\usr\bin",
             "$qt\lib", "$qt\usr\lib", "$qt\lib\dll", "$qt\lib\dll\pci") -join ';'
-$ifs   = Join-Path $out 'keel-x86_64.ifs'
-$build = Join-Path $here 'keel-x86_64.build'
+$ifs   = Join-Path $out 'trace-x86_64.ifs'
+$build = Join-Path $here 'trace-x86_64.build'
 
 Write-Host "==> Building target binaries (qcc, x86_64)"
 cmd /c "call `"$envBat`" >nul && make -C `"$target`" build-x86_64"

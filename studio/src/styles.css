@@ -1,4 +1,4 @@
-/* Keel Studio design system.
+/* Trace Studio design system.
  * A calm engineering instrument: near-black graphite surfaces, one cyan accent, semantic colours
  * reserved for verdicts (pass / violation / warning / simulated). Monospace for every datum. */
 
@@ -22,6 +22,8 @@
   --accent-weak: rgba(86, 194, 230, 0.12);
   --accent-line: rgba(86, 194, 230, 0.55);
   --on-accent: #04131a;
+  --brand: #3d95ff;
+  --brand-text: #eef4fc;
 
   --pass: #3ccf8e;
   --pass-weak: rgba(60, 207, 142, 0.12);
@@ -72,6 +74,8 @@
   --accent-weak: rgba(11, 126, 166, 0.1);
   --accent-line: rgba(11, 126, 166, 0.6);
   --on-accent: #ffffff;
+  --brand: #006eea;
+  --brand-text: #001e47;
 
   --pass: #11875a;
   --pass-weak: rgba(17, 135, 90, 0.1);
@@ -138,9 +142,8 @@ code, kbd, pre, .mono { font-family: var(--mono); font-size: 12px; }
   background: var(--bg-sunken); border-right: 1px solid var(--border);
   display: flex; flex-direction: column; padding: 14px 10px 12px; gap: 2px; min-height: 0;
 }
-.brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 18px; }
-.brand-mark { width: 26px; height: 26px; flex: none; }
-.brand-name { font-weight: 650; letter-spacing: 0.01em; font-size: 14px; }
+.brand { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 4px 8px 18px; }
+.brand-logo { width: 132px; height: auto; display: block; }
 .brand-sub { font-size: 10.5px; color: var(--text-3); letter-spacing: 0.08em; text-transform: uppercase; }
 .nav-section { font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-4); padding: 14px 10px 6px; }
 .nav-item {

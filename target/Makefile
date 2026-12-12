@@ -1,14 +1,14 @@
-# Keel target build (QNX SDP 8.0).
+# Trace target build (QNX SDP 8.0).
 #
 #   make                       build x86_64 and aarch64le into build/<arch>/
 #   make build-x86_64          one architecture (or build-aarch64le)
-#   make install TARGET=root@10.0.2.15:/tmp/keel [INSTALL_ARCH=aarch64le]
+#   make install TARGET=root@10.0.2.15:/tmp/trace [INSTALL_ARCH=aarch64le]
 #   make host-test             engine unit tests on the host (zig cc, no QNX needed)
 #   make syntax-check          QNX sources against target/compat stubs (zig cc, no QNX needed)
 #   make clean
 #
 # Products per architecture:
-#   keel-agent  libkeel-shim.so  radar  fusion  brake_ctrl  cpu_hog
+#   trace-agent  libtrace-shim.so  radar  fusion  brake_ctrl  cpu_hog
 #
 # Run from this directory (or `make -C target`) inside a QNX SDP environment:
 #   Linux:   source ~/qnx800/qnxsdp-env.sh
@@ -38,10 +38,10 @@ TARGET_HOST   = $(firstword $(subst :, ,$(TARGET)))
 TARGET_DIR    = $(word 2,$(subst :, ,$(TARGET)))
 
 install: build-$(INSTALL_ARCH)
-	$(if $(TARGET_DIR),,$(error usage: make install TARGET=user@host:/tmp/keel [INSTALL_ARCH=x86_64|aarch64le]))
+	$(if $(TARGET_DIR),,$(error usage: make install TARGET=user@host:/tmp/trace [INSTALL_ARCH=x86_64|aarch64le]))
 	$(SSH) $(TARGET_HOST) "mkdir -p $(TARGET_DIR)"
 	$(SCP) $(PRODUCTS_$(INSTALL_ARCH)) $(TARGET)/
-	$(SSH) $(TARGET_HOST) "chmod 755 $(addprefix $(TARGET_DIR)/,keel-agent $(DEMO_PROGS))"
+	$(SSH) $(TARGET_HOST) "chmod 755 $(addprefix $(TARGET_DIR)/,trace-agent $(DEMO_PROGS))"
 
 # ------------------------------------------------------------------ host-side checks
 

@@ -1,4 +1,4 @@
-"""keel.client.AgentClient against fake agents: framing, ordering, errors and timeouts."""
+"""trace_qnx.client.AgentClient against fake agents: framing, ordering, errors and timeouts."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import time
 import pytest
 
 from conftest import make_events
-from keel.client import AgentClient, AgentError, parse_target, probe
+from trace_qnx.client import AgentClient, AgentError, parse_target, probe
 
 
 class RawAgent:
@@ -87,7 +87,7 @@ def test_bodies_are_framed_by_byte_length(fake_agent):
 def test_events_arriving_before_the_ack_are_not_lost():
     def script(conn, read_line):
         read_line()
-        send(conn, ack("HELLO", detail="keel-agent 0.1.0", info={"agent": "keel-agent", "os": "QNX"}))
+        send(conn, ack("HELLO", detail="trace-agent 0.1.0", info={"agent": "trace-agent", "os": "QNX"}))
         read_line()                                     # RUN
         send(conn, {"seq": 1, "t_ns": 0, "kind": "run_start", "run_id": "x"})
         send(conn, {"seq": 2, "t_ns": 5, "kind": "log", "run_id": "x", "level": "info", "text": "hi"})
@@ -101,7 +101,7 @@ def test_events_arriving_before_the_ack_are_not_lost():
     agent = RawAgent(script)
     try:
         client = AgentClient("127.0.0.1", agent.port, timeout=5)
-        assert client.hello()["agent"] == "keel-agent"
+        assert client.hello()["agent"] == "trace-agent"
         client.run("x")
         assert [e["seq"] for e in client.events()] == [1, 2, 3]
         assert any(a.get("cmd") == "STOP" for a in client.last_acks)
@@ -113,13 +113,13 @@ def test_events_arriving_before_the_ack_are_not_lost():
 def test_hello_info_inside_detail_object_is_accepted():
     def script(conn, read_line):
         read_line()
-        send(conn, ack("HELLO", detail={"info": {"agent": "keel-agent", "release": "8.0.0"}}))
+        send(conn, ack("HELLO", detail={"info": {"agent": "trace-agent", "release": "8.0.0"}}))
         read_line()
 
     agent = RawAgent(script)
     try:
         with AgentClient("127.0.0.1", agent.port, timeout=5) as client:
-            assert client.hello() == {"agent": "keel-agent", "release": "8.0.0"}
+            assert client.hello() == {"agent": "trace-agent", "release": "8.0.0"}
     finally:
         agent.close()
 

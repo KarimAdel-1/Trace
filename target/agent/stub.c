@@ -2,12 +2,12 @@
  * stub.c - stub servers: the agent stands in for components that do not exist yet.
  *
  * For each `stub <service>` the agent name_attach()es the service itself and answers
- * every request exactly as the contract says (keel_contracts_build_stub_reply: rmsg
+ * every request exactly as the contract says (trc_contracts_build_stub_reply: rmsg
  * layout, `stub` values, `$req.<field>` copies). One thread per service runs a standard
  * QNX receive loop; it inherits each client's priority while serving it, like a real
  * server would.
  *
- * Observation: a client running under libkeel-shim records the exchange itself, so the
+ * Observation: a client running under libtrace-shim records the exchange itself, so the
  * stub only reports the exact reply length (REPLYLEN). For clients that are not observed
  * the stub records the full exchange from the server's side. Either way records go into
  * the agent's internal ring and are checked like any other traffic.
@@ -31,9 +31,9 @@
 #define STUB_TX_MAX     (64u * 1024u)
 
 typedef struct {
-    char                  service[KEEL_SERVICE_MAX];
+    char                  service[TRC_SERVICE_MAX];
     size_t                svc_idx;
-    const keel_contracts *contracts;
+    const trc_contracts *contracts;
     name_attach_t        *attach;
     int                   self_coid;
     pthread_t             thread;
@@ -60,13 +60,13 @@ static void push(run_t *r, uint32_t kind, uint32_t flags, uint64_t t, uint64_t c
                  const stub_t *s, const struct _msg_info *info, int32_t status,
                  const void *data, size_t len)
 {
-    keel_ring *ring = run_internal_ring(r);
+    trc_ring *ring = run_internal_ring(r);
     uint64_t pos;
-    keel_ring_record *rec = keel_ring_reserve(ring, &pos);
+    trc_ring_record *rec = trc_ring_reserve(ring, &pos);
     size_t cap;
     if (rec == NULL)
         return;
-    memset(rec, 0, offsetof(keel_ring_record, payload));
+    memset(rec, 0, offsetof(trc_ring_record, payload));
     rec->kind = kind;
     rec->flags = flags;
     rec->t_mono_ns = t;
@@ -79,12 +79,12 @@ static void push(run_t *r, uint32_t kind, uint32_t flags, uint64_t t, uint64_t c
     rec->dst.pid = (int32_t)g_agent.pid;
     rec->dst.tid = -1;
     rec->dst.prio = -1;
-    cap = len < KEEL_RING_PAYLOAD_MAX ? len : KEEL_RING_PAYLOAD_MAX;
+    cap = len < TRC_RING_PAYLOAD_MAX ? len : TRC_RING_PAYLOAD_MAX;
     if (data != NULL && cap > 0)
         memcpy(rec->payload, data, cap);
     rec->size = (uint32_t)len;
     rec->captured = (uint32_t)cap;
-    keel_ring_commit(ring, pos);
+    trc_ring_commit(ring, pos);
 }
 
 static void *stub_main(void *arg)
@@ -118,15 +118,15 @@ static void *stub_main(void *arg)
                 pi.pid = ConnectClientInfo(p->scoid, &ci, 0) != -1 ? ci.pid : -1;
                 pi.tid = -1;
                 pi.priority = -1;
-                if (pi.pid <= 0 || !keel_faults_pid_observed(g_agent.faults, (int32_t)pi.pid)) {
-                    keel_ring *ring = run_internal_ring(s->run);
+                if (pi.pid <= 0 || !trc_faults_pid_observed(g_agent.faults, (int32_t)pi.pid)) {
+                    trc_ring *ring = run_internal_ring(s->run);
                     uint64_t pos;
-                    keel_ring_record *rec = keel_ring_reserve(ring, &pos);
+                    trc_ring_record *rec = trc_ring_reserve(ring, &pos);
                     if (rec != NULL) {
-                        memset(rec, 0, offsetof(keel_ring_record, payload));
-                        rec->kind = KEEL_REC_PULSE;
-                        rec->flags = KEEL_REC_F_SERVER;
-                        rec->t_mono_ns = keel_mono_ns();
+                        memset(rec, 0, offsetof(trc_ring_record, payload));
+                        rec->kind = TRC_REC_PULSE;
+                        rec->flags = TRC_REC_F_SERVER;
+                        rec->t_mono_ns = trc_mono_ns();
                         agent_strlcpy(rec->service, s->service, sizeof rec->service);
                         rec->src.pid = (int32_t)pi.pid;
                         rec->src.tid = -1;
@@ -136,7 +136,7 @@ static void *stub_main(void *arg)
                         rec->dst.prio = -1;
                         rec->pulse_code = p->code;
                         rec->pulse_value = p->value.sival_int;
-                        keel_ring_commit(ring, pos);
+                        trc_ring_commit(ring, pos);
                     }
                 }
             }
@@ -144,7 +144,7 @@ static void *stub_main(void *arg)
         }
 
         len = info.msglen > 0 ? (size_t)info.msglen : 0;
-        type = len >= 2 ? keel_read_u16le(s->rx) : 0;
+        type = len >= 2 ? trc_read_u16le(s->rx) : 0;
         if (type == _IO_CONNECT) {
             MsgReply(rcvid, EOK, NULL, 0);       /* a client's name_open() */
             continue;
@@ -154,39 +154,39 @@ static void *stub_main(void *arg)
             continue;
         }
 
-        t_recv = keel_mono_ns();
+        t_recv = trc_mono_ns();
         corr = run_next_corr();
-        full = !keel_faults_pid_observed(g_agent.faults, (int32_t)info.pid);
+        full = !trc_faults_pid_observed(g_agent.faults, (int32_t)info.pid);
         if (full)
-            push(s->run, KEEL_REC_SEND, KEEL_REC_F_SERVER, t_recv, corr, s, &info, 0,
+            push(s->run, TRC_REC_SEND, TRC_REC_F_SERVER, t_recv, corr, s, &info, 0,
                  s->rx, len);
 
-        n = keel_contracts_build_stub_reply(s->contracts, s->svc_idx, s->rx, len, s->tx,
+        n = trc_contracts_build_stub_reply(s->contracts, s->svc_idx, s->rx, len, s->tx,
                                             STUB_TX_MAX, NULL);
         if (n < 0) {
             /* Not a request this contract declares: refuse it the way a real server
              * would; the checker reports unknown_type from the SEND. */
             if (full)
-                push(s->run, KEEL_REC_ERROR, KEEL_REC_F_SERVER, keel_mono_ns(), corr, s,
+                push(s->run, TRC_REC_ERROR, TRC_REC_F_SERVER, trc_mono_ns(), corr, s,
                      &info, -ENOSYS, NULL, 0);
             MsgError(rcvid, ENOSYS);
             continue;
         }
         /* Length first, so it is drained before the client's REPLY record. */
-        push(s->run, KEEL_REC_REPLYLEN, 0, keel_mono_ns(), corr, s, &info, n, NULL, 0);
+        push(s->run, TRC_REC_REPLYLEN, 0, trc_mono_ns(), corr, s, &info, n, NULL, 0);
         if (full)
-            push(s->run, KEEL_REC_REPLY, KEEL_REC_F_SERVER, keel_mono_ns(), corr, s, &info,
+            push(s->run, TRC_REC_REPLY, TRC_REC_F_SERVER, trc_mono_ns(), corr, s, &info,
                  EOK, s->tx, (size_t)n);
         MsgReply(rcvid, EOK, n > 0 ? s->tx : NULL, (size_t)n);
     }
     return NULL;
 }
 
-int stub_start(run_t *r, const keel_contracts *c, const char *service, char *err,
+int stub_start(run_t *r, const trc_contracts *c, const char *service, char *err,
                size_t errlen)
 {
     stub_t *s;
-    int idx = keel_contracts_find_service(c, service);
+    int idx = trc_contracts_find_service(c, service);
 
     if (g_nstubs == KST_MAX_STUBS) {
         snprintf(err, errlen, "too many stubs");

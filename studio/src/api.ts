@@ -1,12 +1,12 @@
 /*
- * Typed client for the Keel host HTTP API (docs/PROTOCOL.md section 6).
+ * Typed client for the Trace host HTTP API (docs/PROTOCOL.md section 6).
  *
  * The Studio talks only to this module. `?mock=1` in the page URL swaps in an in-browser mock
  * backend (src/mock/) with realistic generated brake-by-wire data, so the UI can be reviewed
- * without `keel serve`. The mock is loaded lazily and is never used unless explicitly requested.
+ * without `trace serve`. The mock is loaded lazily and is never used unless explicitly requested.
  */
 import type {
-  AiDraft, AiExplanation, CompileResult, ContractDetail, ContractSummary, Diagnostic, KeelEvent,
+  AiDraft, AiExplanation, CompileResult, ContractDetail, ContractSummary, Diagnostic, StreamEvent,
   RegressionResult, RunDetail, RunSummary, ScenarioDetail, ScenarioSummary, Status, Target,
   Verdict,
 } from './types';
@@ -21,7 +21,7 @@ export class ApiError extends Error {
 }
 
 export interface StreamHandlers {
-  onEvent: (ev: KeelEvent) => void;
+  onEvent: (ev: StreamEvent) => void;
   /** Called once when the server signals `event: end`. */
   onEnd: () => void;
   /** Connection-level problem. The stream may recover by itself; `fatal` means it will not. */
@@ -29,7 +29,7 @@ export interface StreamHandlers {
 }
 
 /** Everything the Studio needs from a backend. Implemented by HttpApi and the mock backend. */
-export interface KeelApi {
+export interface TraceApi {
   readonly mock: boolean;
   status(): Promise<Status>;
   targets(): Promise<Target[]>;
@@ -135,7 +135,7 @@ function normaliseCompile(raw: unknown): CompileResult {
 
 // ------------------------------------------------------------------ HTTP implementation
 
-class HttpApi implements KeelApi {
+class HttpApi implements TraceApi {
   readonly mock = false;
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -147,7 +147,7 @@ class HttpApi implements KeelApi {
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
-      throw new ApiError('Cannot reach keel serve. Is it running on this host?', 0);
+      throw new ApiError('Cannot reach trace serve. Is it running on this host?', 0);
     }
     const text = await res.text();
     let data: unknown = null;
@@ -260,7 +260,7 @@ class HttpApi implements KeelApi {
     const run = normaliseRun({ ...rawRun, ...(verdict && !active ? { verdict } : active ? { verdict: 'running' } : {}) });
     return {
       run,
-      events: Array.isArray(d.events) ? (d.events as KeelEvent[]) : [],
+      events: Array.isArray(d.events) ? (d.events as StreamEvent[]) : [],
       verdict: verdict ? { passed: Boolean(verdict.passed), expectations: verdict.expectations ?? [] } : null,
       active,
       trace_available: Boolean(rawRun.trace_available),
@@ -284,7 +284,7 @@ class HttpApi implements KeelApi {
     };
     es.onmessage = (m) => {
       try {
-        h.onEvent(JSON.parse(m.data) as KeelEvent);
+        h.onEvent(JSON.parse(m.data) as StreamEvent);
       } catch {
         h.onError('Malformed event in stream', false);
       }
@@ -341,10 +341,10 @@ export const MOCK_MODE: boolean = (() => {
   }
 })();
 
-let instance: Promise<KeelApi> | null = null;
+let instance: Promise<TraceApi> | null = null;
 
 /** Resolve the active backend. The mock module is only fetched when `?mock=1` is present. */
-export function getApi(): Promise<KeelApi> {
+export function getApi(): Promise<TraceApi> {
   if (!instance) {
     instance = MOCK_MODE
       ? import('./mock/backend').then((m) => m.createMockApi())

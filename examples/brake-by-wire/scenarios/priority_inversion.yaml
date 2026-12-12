@@ -8,10 +8,10 @@ contracts: [radar_fusion, brake_ctrl]
 duration_ms: 5000
 trace: true
 launch:
-  - {component: brake_ctrl, path: /tmp/keel/brake_ctrl, args: ["-w", "2500"], priority: 20}
-  - {component: fusion,     path: /tmp/keel/fusion,     args: ["-p", "10"]}
-  - {component: radar,      path: /tmp/keel/radar,      args: []}
-  - {component: cpu_hog,    path: /tmp/keel/cpu_hog,    args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: ["-w", "2500"], priority: 20}
+  - {component: fusion,     path: /tmp/trace/fusion,     args: ["-p", "10"]}
+  - {component: radar,      path: /tmp/trace/radar,      args: []}
+  - {component: cpu_hog,    path: /tmp/trace/cpu_hog,    args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}
 stubs: []
 faults: []
 marks:

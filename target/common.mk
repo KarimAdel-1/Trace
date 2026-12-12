@@ -1,4 +1,4 @@
-# common.mk - shared settings and per-architecture rules for the Keel target build.
+# common.mk - shared settings and per-architecture rules for the Trace target build.
 #
 # Included by target/Makefile. Works with the GNU make shipped in QNX SDP 8.0 on Linux
 # (source qnxsdp-env.sh) and Windows (run qnxsdp-env.bat); both put qcc, make and the
@@ -50,8 +50,8 @@ ENGINE_OBJS_$(1) := $$(addprefix $$(OBJ_$(1))/engine/,$(ENGINE_SRCS:.c=.o))
 AGENT_OBJS_$(1)  := $$(addprefix $$(OBJ_$(1))/agent/,$(AGENT_SRCS:.c=.o))
 SHIM_OBJS_$(1)   := $$(addprefix $$(OBJ_$(1))/shim/,$(SHIM_SRCS:.c=.o))
 PROBE_OBJS_$(1)  := $$(addprefix $$(OBJ_$(1))/probe/,$(SHIM_SRCS:.c=.o))
-PRODUCTS_$(1)    := $$(OUT_$(1))/keel-agent $$(OUT_$(1))/libkeel-shim.so \
-                    $$(OUT_$(1))/libkeel-probe.a \
+PRODUCTS_$(1)    := $$(OUT_$(1))/trace-agent $$(OUT_$(1))/libtrace-shim.so \
+                    $$(OUT_$(1))/libtrace-probe.a \
                     $$(addprefix $$(OUT_$(1))/,$(DEMO_PROGS))
 
 .PHONY: build-$(1)
@@ -70,25 +70,25 @@ $$(OBJ_$(1))/shim/%.o: $(TOP)/shim/%.c
 	@$(MKDIR_P) $$(@D)
 	$$(CC_$(1)) $$(CFLAGS_ALL) -fPIC -fvisibility=hidden -c $$< -o $$@
 
-# The same source built as keel_probe_* functions for statically linked components
-# (see shim/keel_probe.h).
+# The same source built as trc_probe_* functions for statically linked components
+# (see shim/trc_probe.h).
 $$(OBJ_$(1))/probe/%.o: $(TOP)/shim/%.c
 	@$(MKDIR_P) $$(@D)
-	$$(CC_$(1)) $$(CFLAGS_ALL) -DKEEL_PROBE_STATIC -c $$< -o $$@
+	$$(CC_$(1)) $$(CFLAGS_ALL) -DTRC_PROBE_STATIC -c $$< -o $$@
 
 $$(OBJ_$(1))/demo/%.o: $(TOP)/demo/%.c
 	@$(MKDIR_P) $$(@D)
 	$$(CC_$(1)) $$(CFLAGS_ALL) -c $$< -o $$@
 
-$$(OUT_$(1))/keel-agent: $$(AGENT_OBJS_$(1)) $$(ENGINE_OBJS_$(1))
+$$(OUT_$(1))/trace-agent: $$(AGENT_OBJS_$(1)) $$(ENGINE_OBJS_$(1))
 	@$(MKDIR_P) $$(@D)
 	$$(CC_$(1)) -o $$@ $$^ $(AGENT_LIBS)
 
-$$(OUT_$(1))/libkeel-shim.so: $$(SHIM_OBJS_$(1))
+$$(OUT_$(1))/libtrace-shim.so: $$(SHIM_OBJS_$(1))
 	@$(MKDIR_P) $$(@D)
-	$$(CC_$(1)) -shared -Wl,-soname,libkeel-shim.so -o $$@ $$^
+	$$(CC_$(1)) -shared -Wl,-soname,libtrace-shim.so -o $$@ $$^
 
-$$(OUT_$(1))/libkeel-probe.a: $$(PROBE_OBJS_$(1))
+$$(OUT_$(1))/libtrace-probe.a: $$(PROBE_OBJS_$(1))
 	@$(MKDIR_P) $$(@D)
 	$(RM_F) $$@
 	$$(AR_$(1)) rcs $$@ $$^

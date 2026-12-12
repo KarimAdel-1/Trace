@@ -1,6 +1,6 @@
 /*
  * test_agent.c - host unit tests for the OS-independent parts of the target side:
- * the shared-memory ring (keel_ring.h, including a multi-producer stress test), the
+ * the shared-memory ring (trc_ring.h, including a multi-producer stress test), the
  * fault table matching/corruption helpers, the KST parser, the KCT index and the JSON
  * writer. Built and run by agent/tests/run_tests.ps1 with zig cc; no QNX needed.
  *
@@ -27,74 +27,74 @@ static int g_failures, g_checks;
 /* ------------------------------------------------------------------ ring */
 
 /* Static, cache-line aligned storage (portable; no posix_memalign on every host). */
-static _Alignas(KEEL_CACHELINE) unsigned char g_ring_mem[2][KEEL_RING_BYTES];
+static _Alignas(TRC_CACHELINE) unsigned char g_ring_mem[2][TRC_RING_BYTES];
 
-static keel_ring *new_ring(int which)
+static trc_ring *new_ring(int which)
 {
-    keel_ring *r = (keel_ring *)g_ring_mem[which];
-    keel_ring_init(r, 1234, "unit");
+    trc_ring *r = (trc_ring *)g_ring_mem[which];
+    trc_ring_init(r, 1234, "unit");
     return r;
 }
 
 static void test_ring_basic(void)
 {
-    keel_ring *r = new_ring(0);
-    keel_ring_record out;
+    trc_ring *r = new_ring(0);
+    trc_ring_record out;
     uint64_t pos;
     unsigned i;
 
     CHECK(r != NULL);
-    CHECK(keel_ring_valid(r));
-    CHECK(!keel_ring_pop(r, &out));
+    CHECK(trc_ring_valid(r));
+    CHECK(!trc_ring_pop(r, &out));
 
     /* Fill completely, then one more must overflow. */
-    for (i = 0; i < KEEL_RING_SLOTS; i++) {
-        keel_ring_record *rec = keel_ring_reserve(r, &pos);
+    for (i = 0; i < TRC_RING_SLOTS; i++) {
+        trc_ring_record *rec = trc_ring_reserve(r, &pos);
         CHECK(rec != NULL);
         if (rec == NULL)
             break;
         rec->corr = i;
-        keel_ring_commit(r, pos);
+        trc_ring_commit(r, pos);
     }
-    CHECK(keel_ring_reserve(r, &pos) == NULL);
-    CHECK(keel_ring_overflow(r) == 1);
+    CHECK(trc_ring_reserve(r, &pos) == NULL);
+    CHECK(trc_ring_overflow(r) == 1);
 
     /* Drain in FIFO order, then wrap around several times. */
-    for (i = 0; i < KEEL_RING_SLOTS; i++) {
-        CHECK(keel_ring_pop(r, &out));
+    for (i = 0; i < TRC_RING_SLOTS; i++) {
+        CHECK(trc_ring_pop(r, &out));
         CHECK(out.corr == i);
     }
-    CHECK(!keel_ring_pop(r, &out));
-    for (i = 0; i < 5 * KEEL_RING_SLOTS; i++) {
-        keel_ring_record *rec = keel_ring_reserve(r, &pos);
+    CHECK(!trc_ring_pop(r, &out));
+    for (i = 0; i < 5 * TRC_RING_SLOTS; i++) {
+        trc_ring_record *rec = trc_ring_reserve(r, &pos);
         CHECK(rec != NULL);
         if (rec == NULL)
             break;
         rec->corr = 1000000u + i;
-        keel_ring_commit(r, pos);
-        CHECK(keel_ring_pop(r, &out) && out.corr == 1000000u + i);
+        trc_ring_commit(r, pos);
+        CHECK(trc_ring_pop(r, &out) && out.corr == 1000000u + i);
     }
 
     /* A reserved but uncommitted slot blocks the consumer (and nothing after it). */
     {
         uint64_t p1, p2;
-        keel_ring_record *a = keel_ring_reserve(r, &p1);
-        keel_ring_record *b = keel_ring_reserve(r, &p2);
+        trc_ring_record *a = trc_ring_reserve(r, &p1);
+        trc_ring_record *b = trc_ring_reserve(r, &p2);
         CHECK(a != NULL && b != NULL);
         b->corr = 2;
-        keel_ring_commit(r, p2);
-        CHECK(!keel_ring_pop(r, &out));
+        trc_ring_commit(r, p2);
+        CHECK(!trc_ring_pop(r, &out));
         a->corr = 1;
-        keel_ring_commit(r, p1);
-        CHECK(keel_ring_pop(r, &out) && out.corr == 1);
-        CHECK(keel_ring_pop(r, &out) && out.corr == 2);
+        trc_ring_commit(r, p1);
+        CHECK(trc_ring_pop(r, &out) && out.corr == 1);
+        CHECK(trc_ring_pop(r, &out) && out.corr == 2);
     }
 }
 
 #define PRODUCERS     4
 #define PER_PRODUCER  200000u
 
-typedef struct { keel_ring *ring; uint32_t id; uint64_t dropped; } prod_arg;
+typedef struct { trc_ring *ring; uint32_t id; uint64_t dropped; } prod_arg;
 
 static int g_producers_done;
 
@@ -104,14 +104,14 @@ static void *producer(void *arg)
     uint32_t i;
     for (i = 0; i < PER_PRODUCER; i++) {
         uint64_t pos;
-        keel_ring_record *rec = keel_ring_reserve(a->ring, &pos);
+        trc_ring_record *rec = trc_ring_reserve(a->ring, &pos);
         if (rec == NULL) {
             a->dropped++;
             continue;
         }
         rec->src.pid = (int32_t)a->id;
         rec->corr = i;
-        keel_ring_commit(a->ring, pos);
+        trc_ring_commit(a->ring, pos);
     }
     __atomic_add_fetch(&g_producers_done, 1, __ATOMIC_RELEASE);
     return NULL;
@@ -119,11 +119,11 @@ static void *producer(void *arg)
 
 static void test_ring_mpsc(void)
 {
-    keel_ring *r = new_ring(1);
+    trc_ring *r = new_ring(1);
     pthread_t th[PRODUCERS];
     prod_arg args[PRODUCERS];
     uint64_t last[PRODUCERS], got = 0, dropped = 0, ordered = 1;
-    keel_ring_record out;
+    trc_ring_record out;
     int i;
 
     g_producers_done = 0;
@@ -137,7 +137,7 @@ static void test_ring_mpsc(void)
     /* Consume concurrently with the producers, then drain what is left. */
     for (;;) {
         int done = __atomic_load_n(&g_producers_done, __ATOMIC_ACQUIRE) == PRODUCERS;
-        if (keel_ring_pop(r, &out)) {
+        if (trc_ring_pop(r, &out)) {
             uint32_t id = (uint32_t)out.src.pid;
             if (id >= PRODUCERS) {
                 ordered = 0;
@@ -156,7 +156,7 @@ static void test_ring_mpsc(void)
         dropped += args[i].dropped;
     }
     CHECK(ordered);
-    CHECK(dropped == keel_ring_overflow(r));
+    CHECK(dropped == trc_ring_overflow(r));
     CHECK(got + dropped == (uint64_t)PRODUCERS * PER_PRODUCER);
     printf("  mpsc: %llu delivered, %llu dropped (ring full) of %u\n",
            (unsigned long long)got, (unsigned long long)dropped, PRODUCERS * PER_PRODUCER);
@@ -166,78 +166,78 @@ static void test_ring_mpsc(void)
 
 static void test_faults(void)
 {
-    keel_fault_table *t = (keel_fault_table *)calloc(1, sizeof *t);
-    keel_fault_plan plan;
+    trc_fault_table *t = (trc_fault_table *)calloc(1, sizeof *t);
+    trc_fault_plan plan;
     unsigned char msg[16];
     float f;
 
-    t->magic = KEEL_FAULTS_MAGIC;
-    t->version = KEEL_FAULTS_VERSION;
-    CHECK(keel_faults_valid(t));
+    t->magic = TRC_FAULTS_MAGIC;
+    t->version = TRC_FAULTS_VERSION;
+    CHECK(trc_faults_valid(t));
 
     /* 0: delay BRAKE_REQ (0x2001) once from t=100. 1: corrupt decel (f32 @8) always.
      * 2: drop pulse code 1 twice. */
-    t->faults[0].kind = KEEL_FAULT_DELAY;
-    t->faults[0].match = KEEL_MATCH_MSG;
+    t->faults[0].kind = TRC_FAULT_DELAY;
+    t->faults[0].match = TRC_MATCH_MSG;
     t->faults[0].type_or_code = 0x2001;
     t->faults[0].at_mono_ns = 100;
     t->faults[0].remaining = 1;
     t->faults[0].value_i = 7000;
-    strcpy(t->faults[0].service, "keel_demo/brake_ctrl");
-    t->faults[1].kind = KEEL_FAULT_CORRUPT;
-    t->faults[1].match = KEEL_MATCH_MSG;
+    strcpy(t->faults[0].service, "trace_demo/brake_ctrl");
+    t->faults[1].kind = TRC_FAULT_CORRUPT;
+    t->faults[1].match = TRC_MATCH_MSG;
     t->faults[1].type_or_code = 0x2001;
     t->faults[1].remaining = -1;
     t->faults[1].field_offset = 8;
-    t->faults[1].field_type = KEEL_FT_F32;
+    t->faults[1].field_type = TRC_FT_F32;
     t->faults[1].value_f = 12.5;
-    strcpy(t->faults[1].service, "keel_demo/brake_ctrl");
-    t->faults[2].kind = KEEL_FAULT_DROP;
-    t->faults[2].match = KEEL_MATCH_PULSE;
+    strcpy(t->faults[1].service, "trace_demo/brake_ctrl");
+    t->faults[2].kind = TRC_FAULT_DROP;
+    t->faults[2].match = TRC_MATCH_PULSE;
     t->faults[2].type_or_code = 1;
     t->faults[2].remaining = 2;
-    strcpy(t->faults[2].service, "keel_demo/fusion");
-    t->faults[0].state = t->faults[1].state = t->faults[2].state = KEEL_FSTATE_ARMED;
+    strcpy(t->faults[2].service, "trace_demo/fusion");
+    t->faults[0].state = t->faults[1].state = t->faults[2].state = TRC_FSTATE_ARMED;
     t->fault_count = 3;
 
     /* Not active yet: nothing applies. */
-    CHECK(keel_faults_plan(t, "keel_demo/brake_ctrl", 0, 0x2001, 200, &plan) == 0);
+    CHECK(trc_faults_plan(t, "trace_demo/brake_ctrl", 0, 0x2001, 200, &plan) == 0);
     t->run_active = 1;
 
     /* Before at_mono_ns only the corrupt fault applies. */
-    CHECK(keel_faults_plan(t, "keel_demo/brake_ctrl", 0, 0x2001, 50, &plan) == 1);
+    CHECK(trc_faults_plan(t, "trace_demo/brake_ctrl", 0, 0x2001, 50, &plan) == 1);
     CHECK(plan.ncorrupt == 1 && plan.delay_ns == 0);
-    CHECK(keel_faults_plan(t, "keel_demo/brake_ctrl", 0, 0x2001, 150, &plan) == 2);
+    CHECK(trc_faults_plan(t, "trace_demo/brake_ctrl", 0, 0x2001, 150, &plan) == 2);
     CHECK(plan.delay_ns == 7000000u);
     /* count 1 is used up */
-    CHECK(keel_faults_plan(t, "keel_demo/brake_ctrl", 0, 0x2001, 160, &plan) == 1);
+    CHECK(trc_faults_plan(t, "trace_demo/brake_ctrl", 0, 0x2001, 160, &plan) == 1);
     CHECK(plan.delay_ns == 0);
     /* Other type / other service / pulse vs message do not match. */
-    CHECK(keel_faults_plan(t, "keel_demo/brake_ctrl", 0, 0x2000, 160, &plan) == 0);
-    CHECK(keel_faults_plan(t, "keel_demo/other", 0, 0x2001, 160, &plan) == 0);
-    CHECK(keel_faults_plan(t, "keel_demo/fusion", 0, 1, 160, &plan) == 0);
-    CHECK(keel_faults_plan(t, "keel_demo/fusion", 1, 1, 160, &plan) == 1 && plan.drop);
-    CHECK(keel_faults_plan(t, "keel_demo/fusion", 1, 1, 160, &plan) == 1);
-    CHECK(keel_faults_plan(t, "keel_demo/fusion", 1, 1, 160, &plan) == 0);
+    CHECK(trc_faults_plan(t, "trace_demo/brake_ctrl", 0, 0x2000, 160, &plan) == 0);
+    CHECK(trc_faults_plan(t, "trace_demo/other", 0, 0x2001, 160, &plan) == 0);
+    CHECK(trc_faults_plan(t, "trace_demo/fusion", 0, 1, 160, &plan) == 0);
+    CHECK(trc_faults_plan(t, "trace_demo/fusion", 1, 1, 160, &plan) == 1 && plan.drop);
+    CHECK(trc_faults_plan(t, "trace_demo/fusion", 1, 1, 160, &plan) == 1);
+    CHECK(trc_faults_plan(t, "trace_demo/fusion", 1, 1, 160, &plan) == 0);
     CHECK(t->faults[2].applied == 2);
 
     /* Corruption writes little-endian at the field offset, bounds-checked. */
     memset(msg, 0, sizeof msg);
-    CHECK(keel_fault_corrupt(&t->faults[1], msg, sizeof msg) == 1);
+    CHECK(trc_fault_corrupt(&t->faults[1], msg, sizeof msg) == 1);
     memcpy(&f, msg + 8, 4);
     CHECK(f == 12.5f);
-    CHECK(keel_fault_corrupt(&t->faults[1], msg, 10) == 0);
-    t->faults[1].field_type = KEEL_FT_U16;
+    CHECK(trc_fault_corrupt(&t->faults[1], msg, 10) == 0);
+    t->faults[1].field_type = TRC_FT_U16;
     t->faults[1].field_offset = 2;
     t->faults[1].value_i = 0x1234;
-    CHECK(keel_fault_corrupt(&t->faults[1], msg, sizeof msg) == 1);
+    CHECK(trc_fault_corrupt(&t->faults[1], msg, sizeof msg) == 1);
     CHECK(msg[2] == 0x34 && msg[3] == 0x12);
 
     /* Observed pid set. */
     t->observed_pids[0] = 42;
     t->observed_count = 1;
-    CHECK(keel_faults_pid_observed(t, 42));
-    CHECK(!keel_faults_pid_observed(t, 43));
+    CHECK(trc_faults_pid_observed(t, 42));
+    CHECK(!trc_faults_pid_observed(t, 43));
     free(t);
 }
 
@@ -249,16 +249,16 @@ static const char *kst_example =
     "name priority_inversion_under_load\n"
     "duration_ms 5000\n"
     "trace on\n"
-    "launch brake_ctrl 20 1 /tmp/keel/brake_ctrl\n"
-    "launch fusion - 1 /tmp/keel/fusion -p 10\n"
-    "launch radar - 1 /tmp/keel/radar\n"
-    "launch cpu_hog - 0 /tmp/keel/cpu_hog -p 30 -b 8 -i 500\n"
-    "fault 2000 delay_us keel_demo/brake_ctrl BRAKE_REQ 7000 1\n"
-    "fault 3000 corrupt keel_demo/brake_ctrl BRAKE_REQ 12.5 0 decel_mps2\n"
+    "launch brake_ctrl 20 1 /tmp/trace/brake_ctrl\n"
+    "launch fusion - 1 /tmp/trace/fusion -p 10\n"
+    "launch radar - 1 /tmp/trace/radar\n"
+    "launch cpu_hog - 0 /tmp/trace/cpu_hog -p 30 -b 8 -i 500\n"
+    "fault 2000 delay_us trace_demo/brake_ctrl BRAKE_REQ 7000 1\n"
+    "fault 3000 corrupt trace_demo/brake_ctrl BRAKE_REQ 12.5 0 decel_mps2\n"
     "mark 1000 load phase   begins\n"
-    "send 3500 keel_demo/brake_ctrl 01200000\n"
-    "send 2500 keel_demo/brake_ctrl 0020\n"
-    "send 2500 keel_demo/brake_ctrl 0120\n"
+    "send 3500 trace_demo/brake_ctrl 01200000\n"
+    "send 2500 trace_demo/brake_ctrl 0020\n"
+    "send 2500 trace_demo/brake_ctrl 0120\n"
     "expect no_violation timing.reply_within BRAKE_REQ\n"
     "expect max_latency_us BRAKE_REQ 5000\n"
     "end\n";
@@ -282,9 +282,9 @@ static void test_kst(void)
     CHECK(strcmp(s->launch[1].args[1], "10") == 0);
     CHECK(s->launch[3].observe == 0 && s->launch[3].nargs == 6);
     CHECK(s->nfaults == 2);
-    CHECK(s->faults[0].kind == KEEL_FAULT_DELAY && s->faults[0].value == 7000 &&
+    CHECK(s->faults[0].kind == TRC_FAULT_DELAY && s->faults[0].value == 7000 &&
           s->faults[0].count == 1 && s->faults[0].at_ms == 2000);
-    CHECK(s->faults[1].kind == KEEL_FAULT_CORRUPT && strcmp(s->faults[1].field, "decel_mps2") == 0 &&
+    CHECK(s->faults[1].kind == TRC_FAULT_CORRUPT && strcmp(s->faults[1].field, "decel_mps2") == 0 &&
           s->faults[1].count == 0);
     CHECK(s->nmarks == 1 && strcmp(s->marks[0].label, "load phase begins") == 0);
     /* Sends are sorted by time, keeping file order for ties. */
@@ -323,7 +323,7 @@ static void test_kst(void)
 
 static const char *kct_example =
     "kct 1\n"
-    "service keel_demo/brake_ctrl brake_ctrl\n"
+    "service trace_demo/brake_ctrl brake_ctrl\n"
     "msg BRAKE_INIT type 0x2000 size 4 4 reply BRAKE_ACK within_us 5000\n"
     "field BRAKE_INIT version u16 2 eq 1\n"
     "msg BRAKE_REQ type 0x2001 size 16 16 reply BRAKE_ACK within_us 5000 min_prio 15\n"
@@ -340,7 +340,7 @@ static const char *kct_example =
     "trans idle BRAKE_INIT armed\n"
     "trans armed BRAKE_REQ armed\n"
     "end\n"
-    "service keel_demo/fusion radar_fusion\n"
+    "service trace_demo/fusion radar_fusion\n"
     "msg RADAR_FRAME type 0x1001 size 16 16 reply RADAR_ACK within_us 2000\n"
     "rmsg RADAR_ACK type 0x1081 size 8 8\n"
     "end\n";
@@ -355,8 +355,8 @@ static void test_kidx(void)
 
     CHECK(kidx_build(kct_example, strlen(kct_example), &ix) == 0);
     CHECK(ix.nsvcs == 2);
-    b = kidx_service(&ix, "keel_demo/brake_ctrl");
-    f = kidx_service(&ix, "keel_demo/fusion");
+    b = kidx_service(&ix, "trace_demo/brake_ctrl");
+    f = kidx_service(&ix, "trace_demo/fusion");
     CHECK(b == 0 && f == 1);
     CHECK(strcmp(ix.svcs[f].contract, "radar_fusion") == 0);
     m = kidx_msg_by_id(&ix, b, "BRAKE_REQ");
@@ -366,12 +366,12 @@ static void test_kidx(void)
     CHECK(m != NULL && m->is_reply && m->type == 0x2081);
     CHECK(kidx_msg_by_id(&ix, f, "BRAKE_REQ") == NULL);
     fd = kidx_field(&ix, b, "BRAKE_REQ", "decel_mps2");
-    CHECK(fd != NULL && fd->offset == 8 && fd->ftype == KEEL_FT_F32);
+    CHECK(fd != NULL && fd->offset == 8 && fd->ftype == TRC_FT_F32);
     p = kidx_pulse_by_id(&ix, b, "SENSOR_TICK");
     CHECK(p != NULL && p->code == 1);
-    CHECK(kidx_reply_capacity(&ix, "keel_demo/brake_ctrl", 0x2001) == 8);
-    CHECK(kidx_reply_capacity(&ix, "keel_demo/fusion", 0x1001) == 8);
-    CHECK(kidx_reply_capacity(&ix, "keel_demo/fusion", 0x9999) == 0);
+    CHECK(kidx_reply_capacity(&ix, "trace_demo/brake_ctrl", 0x2001) == 8);
+    CHECK(kidx_reply_capacity(&ix, "trace_demo/fusion", 0x1001) == 8);
+    CHECK(kidx_reply_capacity(&ix, "trace_demo/fusion", 0x9999) == 0);
     kidx_free(&ix);
 }
 
@@ -413,7 +413,7 @@ void agent_debug(const char *fmt, ...) { (void)fmt; }
 
 int main(void)
 {
-    printf("keel target-side unit tests\n");
+    printf("trace target-side unit tests\n");
     test_ring_basic();
     test_ring_mpsc();
     test_faults();

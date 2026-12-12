@@ -15,7 +15,7 @@
 #include <limits.h>
 #include <string.h>
 
-#include "keel_internal.h"
+#include "trc_internal.h"
 
 static int default_value(const kfield *f, kval *out)
 {
@@ -38,7 +38,7 @@ static int default_value(const kfield *f, kval *out)
     return 0;
 }
 
-int keel_contracts_build_stub_reply(const keel_contracts *c, size_t service_idx,
+int trc_contracts_build_stub_reply(const trc_contracts *c, size_t service_idx,
                                     const void *request, size_t request_len,
                                     void *reply, size_t reply_cap,
                                     char *msg_id_out)
@@ -66,7 +66,7 @@ int keel_contracts_build_stub_reply(const keel_contracts *c, size_t service_idx,
         return 0;
     r = &s->msgs[req->reply];
     if (msg_id_out != NULL)
-        keel_strlcpy(msg_id_out, r->id, KEEL_NAME_MAX);
+        trc_strlcpy(msg_id_out, r->id, TRC_NAME_MAX);
 
     /* Minimum size, grown to cover every stubbed field (always <= size_max: the parser
      * rejects fields that do not fit). */

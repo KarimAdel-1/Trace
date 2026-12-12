@@ -7,8 +7,8 @@ import re
 import pytest
 
 from conftest import PROTOCOL_MD
-from keel.contracts import compile_yaml
-from keel.scenario import compile_scenario
+from trace_qnx.contracts import compile_yaml
+from trace_qnx.scenario import compile_scenario
 
 
 def _blocks() -> list[str]:
@@ -39,9 +39,9 @@ def test_protocol_scenario_example_compiles_to_kst():
     assert result.ok, [d.to_dict() for d in result.diagnostics]
     toks = _tokens(result.kst)
     assert toks[0] == ["kst", "1"] and toks[-1] == ["end"]
-    assert ["launch", "brake_ctrl", "20", "1", "/tmp/keel/brake_ctrl"] in toks
-    assert ["launch", "cpu_hog", "-", "0", "/tmp/keel/cpu_hog", "-p", "30", "-b", "8", "-i", "500"] in toks
-    assert ["fault", "2000", "delay_us", "keel_demo/brake_ctrl", "BRAKE_REQ", "7000", "1"] in toks
+    assert ["launch", "brake_ctrl", "20", "1", "/tmp/trace/brake_ctrl"] in toks
+    assert ["launch", "cpu_hog", "-", "0", "/tmp/trace/cpu_hog", "-p", "30", "-b", "8", "-i", "500"] in toks
+    assert ["fault", "2000", "delay_us", "trace_demo/brake_ctrl", "BRAKE_REQ", "7000", "1"] in toks
     assert ["expect", "max_latency_us", "BRAKE_REQ", "5000"] in toks
     model = result.model
     assert model["duration_ms"] == 5000 and model["trace"] is True
