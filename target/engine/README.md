@@ -158,7 +158,7 @@ Further details:
 `trc_contracts_build_stub_reply` lays out the request's declared `rmsg` in three passes, each
 overriding the one before:
 
-1. Zero bytes, with the reply type at offset 0.
+1. Zero bytes, with the reply type at the service's `type_at` offset (0 by default).
 2. A contract-valid default for each constrained field: the `eq` value, otherwise the first
    `oneof` value, otherwise the range's lower bound when 0 is out of range.
 3. Each `stub` line: a constant, or `$req.<field>` copied from the request, with saturating

@@ -24,6 +24,7 @@
 #define KCT_MAX_PULSES     16
 #define KCT_MAX_STATES     32
 #define KCT_MAX_TRANS      128
+#define KCT_TYPE_AT_MAX     62      /* the shim looks at the first 64 bytes */
 #define KCT_MAX_ONEOF      32    /* values in one oneof list */
 #define KCT_NAME_LEN       63    /* ids, field names, states, contract ids */
 #define KCT_SERVICE_LEN    127
@@ -145,6 +146,7 @@ typedef struct {
 typedef struct {
     char     name[TRC_SERVICE_MAX];
     char     contract_id[TRC_NAME_MAX];
+    uint32_t type_at;             /* offset of the 16-bit message type, usually 0 */
     unsigned line;
     kmsg     msgs[KCT_MAX_MSGS];
     size_t   nmsgs;
@@ -164,6 +166,9 @@ struct trc_contracts {
 };
 
 /* Lookups (return index or -1). */
+/* Reads the message type; 0 if the message is too short to carry one. */
+int kservice_has_type(const kservice *s, size_t len);
+uint16_t kservice_read_type(const kservice *s, const void *data, size_t len);
 int kservice_find_msg_id(const kservice *s, const char *id);
 int kservice_find_type(const kservice *s, uint16_t type, int want_reply);
 int kservice_find_pulse_code(const kservice *s, int code);

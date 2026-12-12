@@ -40,9 +40,10 @@ MAX_SERVICE = 127
 
 QNX_IO_MAX = 0x200          # types below this collide with QNX _IO_* messages
 PULSE_CODE_MIN, PULSE_CODE_MAX = 0, 127   # _PULSE_CODE_MINAVAIL .. _PULSE_CODE_MAXAVAIL
-TYPE_HEADER_BYTES = 2
+TYPE_BYTES = 2
+MAX_TYPE_OFFSET = 62        # the recording library looks for the type in the first 64 bytes
 
-TOP_KEYS = ("contract", "version", "service", "description", "messages", "replies", "pulses", "protocol")
+TOP_KEYS = ("contract", "version", "service", "description", "type_offset", "messages", "replies", "pulses", "protocol")
 MESSAGE_KEYS = ("id", "type", "size", "reply", "reply_within_us", "min_sender_priority", "fields", "description")
 REPLY_KEYS = ("id", "type", "size", "fields", "stub", "description")
 FIELD_KEYS = ("name", "offset", "type", "eq", "range", "oneof", "monotonic", "description")
@@ -108,9 +109,12 @@ class _ContractCompiler(Validator):
         if model["version"] is None and "version" not in doc:
             model["version"] = 1
 
+        self.type_offset = self.integer(doc, "type_offset", "type_offset", lo=0, hi=MAX_TYPE_OFFSET) or 0
+        model["type_offset"] = self.type_offset
+
         # id -> (kind, line) for duplicate detection across messages, replies and pulses
         self.ids: dict[str, tuple[str, int]] = {}
-        self.types: dict[int, tuple[str, int]] = {}
+        self.types: dict[tuple[str, int], tuple[str, int]] = {}   # requests and replies are separate
         self.pulse_codes: dict[int, str] = {}
 
         model["messages"] = self._list(doc, "messages", self._message)
@@ -169,14 +173,14 @@ class _ContractCompiler(Validator):
         if not 0 <= value <= 0xFFFF:
             self.error(line, f"type of '{ident or '?'}' is not a u16: {value} is outside 0x0000..0xffff")
             return None
-        if value < QNX_IO_MAX:
+        if value < QNX_IO_MAX and self.type_offset == 0:
             self.warning(line, f"type {fmt_type(value)} of '{ident or '?'}' is below 0x0200 and collides with "
                                f"the QNX _IO_* message range; use 0x1000 or above")
-        if value in self.types:
-            other, other_line = self.types[value]
+        if (kind, value) in self.types:
+            other, other_line = self.types[kind, value]
             self.error(line, f"duplicate type {fmt_type(value)}: '{ident or '?'}' and '{other}' (line {other_line})")
         else:
-            self.types[value] = (ident or "?", line)
+            self.types[kind, value] = (ident or "?", line)
         return value
 
     def _size(self, m: YMap, ident: str | None) -> tuple[int | None, int | None]:
@@ -195,8 +199,9 @@ class _ContractCompiler(Validator):
         else:
             exact = self.integer(m, "size", f"size of '{ident}'", lo=0)
             lo = hi = exact
-        if lo is not None and lo < TYPE_HEADER_BYTES:
-            self.error(line, f"size of '{ident}' ({lo}) is smaller than the 2-byte type header")
+        if lo is not None and lo < self.type_offset + TYPE_BYTES:
+            where = f" at offset {self.type_offset}" if self.type_offset else " header"
+            self.error(line, f"size of '{ident}' ({lo}) is smaller than the 2-byte type{where}")
             return None, None
         return lo, hi
 
@@ -229,8 +234,9 @@ class _ContractCompiler(Validator):
             elif size_min is not None and end > size_min:
                 self.warning(line, f"field '{f['name']}' extends past the minimum size of '{owner}' "
                                    f"({size_min}); it is only checked in messages long enough to contain it")
-            if f["offset"] < TYPE_HEADER_BYTES and f["name"] != "type":
-                self.warning(line, f"field '{f['name']}' overlaps the 2-byte type header at offset 0")
+            at = self.type_offset
+            if f["offset"] < at + TYPE_BYTES and at < end and f["name"] != "type":
+                self.warning(line, f"field '{f['name']}' overlaps the 2-byte type header at offset {at}")
             for s_lo, s_hi, s_name, s_line in spans:
                 if f["offset"] < s_hi and s_lo < end:
                     self.error(line, f"field '{f['name']}' (bytes {f['offset']}..{end - 1}) overlaps field "

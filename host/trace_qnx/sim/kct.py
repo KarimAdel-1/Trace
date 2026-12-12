@@ -21,6 +21,7 @@ from typing import Iterable
 # Limits from PROTOCOL.md section 2.
 MAX_SERVICES = 32
 MAX_MESSAGES = 64          # messages + replies per service
+MAX_TYPE_AT = 62
 MAX_FIELDS = 32            # per message
 MAX_PULSES = 16            # per service
 MAX_STATES = 32
@@ -200,6 +201,13 @@ class ServiceDef:
     pulses: list[PulseDef] = field(default_factory=list)
     initial_state: str | None = None
     transitions: list[tuple[str, str, str]] = field(default_factory=list)
+    type_at: int = 0                                            # offset of the 16-bit message type
+
+    def has_type(self, data: bytes) -> bool:
+        return len(data) >= self.type_at + 2
+
+    def read_type(self, data: bytes) -> int:
+        return struct.unpack_from("<H", data, self.type_at)[0] if self.has_type(data) else 0
 
     def request_by_type(self, mtype: int) -> MsgDef | None:
         for m in self.messages.values():
@@ -243,14 +251,14 @@ class ServiceDef:
         Returns ``(status, reply_bytes, reply_id)``: status ``-1`` when the request type is
         unknown, ``0`` when the request has no reply, ``1`` when ``reply_bytes`` is valid.
         The reply is ``size_min`` bytes (grown to cover every stubbed field), zero filled, with
-        its type at offset 0; constrained fields without a stub line get a contract-valid
+        its type at the service's type offset; constrained fields without a stub line get a contract-valid
         default (eq, else first oneof, else the range lower bound when 0 is out of range); then
         ``stub`` lines apply: constants, or ``$req.<field>`` copied with numeric conversion
         (left at the default when the request lacks the field or is too short for it).
         """
-        if len(request) < 2:
+        if not self.has_type(request):
             return -1, b"", None
-        req = self.request_by_type(struct.unpack_from("<H", request, 0)[0])
+        req = self.request_by_type(self.read_type(request))
         if req is None:
             return -1, b"", None
         if req.reply is None:
@@ -262,7 +270,7 @@ class ServiceDef:
             if target is not None:
                 size = max(size, target.offset + target.width)
         buf = bytearray(max(size, 2))
-        struct.pack_into("<H", buf, 0, rep.type)
+        struct.pack_into("<H", buf, self.type_at, rep.type)
         for fd in rep.fields:
             default = _stub_default(fd)
             if default is not None and fd.fits(size):
@@ -558,8 +566,13 @@ class _KctParser:
 
     def d_service(self) -> None:
         tok = self.tok
-        if len(tok) != 3:
-            self.fail("expected 'service <service-name> <contract-id>'")
+        if len(tok) != 3 and (len(tok) != 5 or tok[3] != "type_at"):
+            self.fail("expected 'service <service-name> <contract-id> [type_at <offset>]'")
+        at = 0
+        if len(tok) == 5:
+            at = self.tok_uint(tok[4], UINT64_MAX, "type_at")
+            if at > MAX_TYPE_AT:
+                self.fail(f"type_at {at} is too large; the limit is {MAX_TYPE_AT}")
         if self.cur is not None:
             self.fail(f"service '{self.cur.name}' (opened on line {self.svc_line}) is still open; "
                       f"close it with 'end' first")
@@ -578,7 +591,7 @@ class _KctParser:
             self.fail(f"contract id '{cid}' may only contain letters, digits and '_'")
         if self.contracts.service(name) is not None:
             self.fail(f"duplicate service '{name}' (already declared on line {self.svc_lines[name]})")
-        self.cur = ServiceDef(name=name, contract_id=cid)
+        self.cur = ServiceDef(name=name, contract_id=cid, type_at=at)
         self.svc_line = self.line
         self.lines, self.stub_lines, self.trans_lines, self.states = {}, {}, [], []
 
@@ -598,14 +611,14 @@ class _KctParser:
         if mtype > 0xFFFF:
             self.fail(f"{d} {mid}: type {tok[3]} does not fit in 16 bits")
         for other in s.messages.values():
-            if other.type == mtype:
+            if other.type == mtype and other.is_reply == is_reply:
                 self.fail(f"{d} {mid}: type 0x{mtype:04x} is already used by {other.id} "
                           f"(line {self.lines[other.id]})")
         smin = self.tok_uint(tok[5], 0xFFFFFFFF, "minimum size")
         smax = self.tok_uint(tok[6], 0xFFFFFFFF, "maximum size")
-        if smin < 2:
-            self.fail(f"{d} {mid}: minimum size {smin} is too small; every message starts with its "
-                      f"2-byte type")
+        if smin < s.type_at + 2:
+            self.fail(f"{d} {mid}: minimum size {smin} is too small; every message has its 2-byte "
+                      f"type at offset {s.type_at}")
         if smin > smax:
             self.fail(f"{d} {mid}: minimum size {smin} is greater than maximum size {smax}")
         m = MsgDef(id=mid, type=mtype, size_min=smin, size_max=smax, is_reply=is_reply,

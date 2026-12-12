@@ -199,7 +199,8 @@ static inline uint64_t trc_ring_overflow(const trc_ring *r)
 /* ------------------------------------------------------------------ fault table */
 
 #define TRC_FAULTS_MAGIC      0x54464C54u        /* "TFLT" */
-#define TRC_FAULTS_VERSION    1u
+#define TRC_FAULTS_VERSION    2u
+#define TRC_TYPE_HEAD         64                 /* bytes of a message searched for its type */
 #define TRC_FAULTS_MAX        32
 #define TRC_OBSERVED_MAX      64
 
@@ -246,6 +247,8 @@ typedef struct {
     double   value_f;                  /* float corrupt value                              */
     uint32_t field_offset;             /* corrupt                                           */
     uint32_t field_type;               /* corrupt: TRC_FT_*                                */
+    uint32_t type_at;                  /* MSG: offset of the type in messages of `service` */
+    uint32_t reserved;
     uint64_t applied;                  /* statistics                                        */
     char     service[TRC_SERVICE_MAX];
 } trc_fault_entry;
@@ -311,6 +314,24 @@ static inline int trc_fault_claim(trc_fault_entry *f)
             return 1;
         }
     }
+}
+
+/* Offset of the 16-bit message type in messages sent to `service`, from the faults armed for it.
+ * 0 when no fault names a message of that service: the type does not matter then. */
+static inline uint32_t trc_faults_type_at(const trc_fault_table *t, const char *service)
+{
+    uint32_t i, n;
+    if (t == NULL || __atomic_load_n(&t->run_active, __ATOMIC_ACQUIRE) == 0)
+        return 0;
+    n = __atomic_load_n(&t->fault_count, __ATOMIC_ACQUIRE);
+    if (n > TRC_FAULTS_MAX)
+        n = TRC_FAULTS_MAX;
+    for (i = 0; i < n; i++) {
+        const trc_fault_entry *f = &t->faults[i];
+        if (f->match == TRC_MATCH_MSG && strncmp(f->service, service, TRC_SERVICE_MAX) == 0)
+            return f->type_at;
+    }
+    return 0;
 }
 
 /* Evaluate every armed fault against an outgoing message (is_pulse = 0, key = message

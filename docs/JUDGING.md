@@ -23,12 +23,16 @@ The headline results come from QNX, and you can read them without installing any
 - **The fix:** [`evidence/qnx-tune-2026-12-12.txt`](evidence/qnx-tune-2026-12-12.txt). 36 runs find the only range of priorities that
   meets every deadline, and show that our own contract asked for too little.
 
+- **Code we did not write:** [`evidence/qnx-robot-arm-2026-12-12.txt`](evidence/qnx-robot-arm-2026-12-12.txt). We ran Trace on an open-source QNX robot
+  arm controller, unmodified, with a contract an OpenAI model drafted from its C header. The controller's log says 0.19 ms; its client waits
+  22 ms. Trace names what it waited for. [How to repeat it](../examples/robot-arm/README.md).
+
 Use `python -m trace_qnx` if `trace` is not on `PATH`. `TRACE_SIM_SPEED=10` runs ten times faster.
 
 ## Minute 2–3: run the tests
 
 ```sh
-cd host && python -m pytest -q                        # 398 passed
+cd host && python -m pytest -q                        # 406 passed
 sh target/engine/host_test.sh                         # needs zig: strict -Werror, UBSan, kct-check
 sh .github/scripts/target_checks.sh                   # needs zig: QNX sources vs stubs (-Werror) + agent tests
 ```
@@ -75,7 +79,7 @@ and violations as `USREVENT` strings on the kernel timeline.
 
 | Verified on the host, in CI | Verified on QNX 8.0 (QEMU x86_64), 2026-12-12 | Not verified yet |
 |---|---|---|
-| Contract/scenario compilers, C engine, simulator/engine parity, verdicts, store, client, runner, server, regressions, report, AI citation validation, Studio build | `qcc` build for x86_64 and aarch64le (0 errors, 0 warnings); SDP 8.0 `libc.so.6` exports every interposed symbol; boot image; `trace doctor`; every demo scenario with its expected verdict (table above); `.kev` capture with Trace markers; `trace why` on real kernel traces, with the same thread events as `traceprinter`; `trace tune` | Any run on a Raspberry Pi 5 (aarch64le is build-only); opening a `.kev` in the System Profiler GUI; hardware (non-emulated) latencies. See the [verification log](VERIFICATION.md) |
+| Contract/scenario compilers, C engine, simulator/engine parity, verdicts, store, client, runner, server, regressions, report, AI citation validation, Studio build | `qcc` build for x86_64 and aarch64le (0 errors, 0 warnings); SDP 8.0 `libc.so.6` exports every interposed symbol; boot image; `trace doctor`; every demo scenario with its expected verdict (table above); `.kev` capture with Trace markers; two unmodified programs from a third-party project; `trace why` on real kernel traces, with the same thread events as `traceprinter`; `trace tune` | Any run on a Raspberry Pi 5 (aarch64le is build-only); opening a `.kev` in the System Profiler GUI; hardware (non-emulated) latencies. See the [verification log](VERIFICATION.md) |
 
 ---
 
@@ -84,7 +88,7 @@ and violations as `USREVENT` strings on the kernel timeline.
 | Claim | Where to look | Proof |
 |---|---|---|
 | Unmodified binaries are observed through `LD_PRELOAD` | [`target/shim/trc_shim.c`](../target/shim/trc_shim.c): table of the 16 `MsgSend` variants (around line 176), `dlsym(RTLD_NEXT)` resolution; [`target/agent/spawn.c`](../target/agent/spawn.c) sets `LD_PRELOAD` and `TRACE_COMP` (around line 59) | `syntax_check.ps1` / `target_checks.sh syntax` compile the shim in both `LD_PRELOAD` and static-probe modes, and every demo with the probe header force-included |
-| Lock-free shared-memory ring between shim and agent; never blocks the caller | [`target/common/trc_ring.h`](../target/common/trc_ring.h): `trc_ring_reserve`, `trc_ring_commit` (Vyukov bounded MPSC) | [`target/agent/tests/test_agent.c`](../target/agent/tests/test_agent.c): `test_ring_mpsc` runs concurrent producers and checks per-producer FIFO order and that delivered + dropped equals sent, with drops counted by the ring (6732 checks in the file) |
+| Lock-free shared-memory ring between shim and agent; never blocks the caller | [`target/common/trc_ring.h`](../target/common/trc_ring.h): `trc_ring_reserve`, `trc_ring_commit` (Vyukov bounded MPSC) | [`target/agent/tests/test_agent.c`](../target/agent/tests/test_agent.c): `test_ring_mpsc` runs concurrent producers and checks per-producer FIFO order and that delivered + dropped equals sent, with drops counted by the ring (6739 checks in the file) |
 | Faults applied in the sender's shim, claimed atomically | `trc_faults_plan` in `trc_ring.h` (around line 317) | `test_agent.c::test_faults` (delay, corrupt, activation time, counts); simulator scenario `fault_injection` (`test_runs_e2e.py::test_sim_scenarios_tell_the_demo_story`) |
 | Portable, deterministic C99 checker with 16 rules | [`target/engine/src/checker.c`](../target/engine/src/checker.c), API in [`trc_engine.h`](../target/engine/include/trc_engine.h) (`trc_checker_observe`, `trc_checker_tick`) | [`target/engine/tests/test_checker.c`](../target/engine/tests/test_checker.c): one test per rule (`chk_size` ... `chk_transport_error`), 817 checks under `-Werror` and UBSan |
 | Strict contract parser on the target | [`target/engine/src/kct_parse.c`](../target/engine/src/kct_parse.c) | `tests/test_parse.c`; `kct-check` smoke test in `host_test.sh` rejects `bad_field_type.kct` with the exact line |
@@ -115,6 +119,8 @@ and violations as `USREVENT` strings on the kernel timeline.
 |---|---|---|
 | Finds a real, QNX-specific integration defect (priority inheritance under load) | [`scenarios/priority_inversion.yaml`](../examples/brake-by-wire/scenarios/priority_inversion.yaml), [`contracts/brake_ctrl.yaml`](../examples/brake-by-wire/contracts/brake_ctrl.yaml) (`min_sender_priority`, `reply_within_us`); demo components in [`target/demo/fusion.c`](../target/demo/fusion.c) (`-p`) and `cpu_hog.c` | FAIL in 20/20 runs on QNX 8.0 (table above); `test_runs_e2e.py::test_sim_scenarios_tell_the_demo_story` asserts the simulator outcomes |
 | Names the thread that made a reply late | [`host/trace_qnx/why.py`](../host/trace_qnx/why.py) `explain`, `analyze` | `test_why.py::test_names_the_thread_that_took_the_cpu`, `test_names_a_system_thread_the_scenario_never_launched`, `test_slow_work_is_not_blamed_on_scheduling`; [two real runs](evidence/qnx-why-2026-12-12.txt) |
+| Works on code we did not write | [`examples/robot-arm`](../examples/robot-arm/README.md): contracts and scenarios for `agarnung/qnx-robot-arm-control`, pinned to a commit | 25 runs on QNX of unmodified binaries ([evidence](evidence/qnx-robot-arm-2026-12-12.txt)); the fixes it forced in Trace are in the [log](VERIFICATION.md#code-we-did-not-write-a-robot-arm-controller) |
+| Names what a blocked server waited for | `why.py` `_waits`, from the send events in the kernel trace | `test_why.py::test_names_the_server_that_a_blocked_server_waited_for`, `test_an_interrupted_send_is_not_paired_with_a_later_block`; `io-sock` in 596 of 602 late replies on the robot arm |
 | Measures the priority that meets every contract | [`host/trace_qnx/tune.py`](../host/trace_qnx/tune.py) | `test_tune.py::test_sweep_finds_the_band_between_the_hog_and_the_radar`, `test_no_safe_priority_is_reported_as_such`; [36 runs on QNX](evidence/qnx-tune-2026-12-12.txt) |
 | Reports its own cost | `why.py` counts `trace-agent` and `tracelogger` separately | `test_why.py::test_traces_own_load_is_reported_as_its_own` |
 | Catches a wrong fix: contracts on every interface show that raising the client's priority moves the failure | [`scenarios/priority_overcorrected.yaml`](../examples/brake-by-wire/scenarios/priority_overcorrected.yaml) (fusion 40) vs [`priority_fixed.yaml`](../examples/brake-by-wire/scenarios/priority_fixed.yaml) (fusion 32); [`contracts/radar_fusion.yaml`](../examples/brake-by-wire/contracts/radar_fusion.yaml) (`reply_within_us: 2000`) | Found on the real QNX 8.0 kernel: FAIL on `RADAR_FRAME` in 20/20 runs, while 32 passes in 20/20 |
@@ -134,6 +140,7 @@ and violations as `USREVENT` strings on the kernel timeline.
 | The AI reasons over measured scheduling, not over a guess | `_kernel_schedule` in [`ai/explain.py`](../host/trace_qnx/ai/explain.py) | `test_why.py::test_ai_gets_the_measured_schedule`; two live explanations named the true cause ([log](VERIFICATION.md)) |
 | AI output is labelled as hypothesis everywhere | `Inspector.tsx` badge "AI hypothesis — not evidence"; report section in `report/html.py` `_ai` | `test_regress_report.py::test_report_ai_section_is_labelled_and_separate` |
 | Contract drafting validated by the real compiler, with a repair loop | [`host/trace_qnx/ai/draft.py`](../host/trace_qnx/ai/draft.py) | `test_ai.py::test_draft_repair_loop_feeds_diagnostics_back`, `test_draft_gives_up_after_two_repairs` |
+| A drafted contract works on a real system | [`ai_draft.yaml`](../examples/robot-arm/contracts/ai_draft.yaml): an unedited model draft from a third-party C header and one sentence | Compiled on the first attempt; on QNX it finds the same cause as the hand-written contract, 5 of 5 runs |
 | Works fully without AI | `is_enabled()` in [`host/trace_qnx/ai/__init__.py`](../host/trace_qnx/ai/__init__.py) | `test_ai.py::test_disabled_without_key` |
 
 Details of the AI design: [`host/trace_qnx/ai/README.md`](../host/trace_qnx/ai/README.md).

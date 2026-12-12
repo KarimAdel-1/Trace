@@ -773,6 +773,8 @@ button.chip[aria-pressed='true'] { background: var(--accent-weak); color: var(--
 .why-tip { position: absolute; top: -8px; transform: translateY(-100%); background: var(--surface-3); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 5px 9px; font-size: 12px; box-shadow: var(--shadow); pointer-events: none; max-width: 360px; z-index: 3; }
 .why-legend { margin: 8px 0 0; }
 .why-legend i { width: 16px; height: 9px; border-radius: 2px; display: inline-block; }
+.why-blocked { fill: var(--surface-2); stroke: var(--text-3); stroke-dasharray: 3 3; }
+.why-legend i.dashed { background: none; border: 1px dashed var(--text-3); }
 .why-legend i.thin { height: 4px; background: var(--text-3); }
 .why-facts { margin: 8px 0 0; color: var(--text-2); font-size: 12.5px; }
 .why-facts b { color: var(--text); font-weight: 600; }

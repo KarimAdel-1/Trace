@@ -471,11 +471,16 @@ def _why(items: list[dict]) -> str:
         svg = []
         for i, lane in enumerate(lanes["threads"]):
             y = i * row + 4
-            prios = [s["priority"] for s in lane["segments"]]
+            prios = [s["priority"] for s in lane["segments"] if s["state"] != "blocked"]
             svg.append(f'<text x="{left - 10}" y="{y + 12}" text-anchor="end">{esc(lane["process"])} '
                        f'<tspan class="p">{esc(max(prios, key=prios.count)) if prios else ""}</tspan></text>')
             for s in lane["segments"]:
                 a, w = x(s["from_us"]), max(0.6, x(s["to_us"]) - x(s["from_us"]))
+                if s["state"] == "blocked":
+                    svg.append(f'<rect class="blocked" x="{a:.1f}" y="{y}" width="{w:.1f}" height="16"/>'
+                               + (f'<text x="{a + w / 2:.1f}" y="{y + 12}" text-anchor="middle" class="t">waiting '
+                                  f'{esc(s["what"])}</text>' if w > 8 * len(s["what"]) + 70 else ""))
+                    continue
                 kind = "own" if lane["process"] in ("trace-agent", "tracelogger") else lane["role"]
                 svg.append(f'<rect class="{esc(s["state"])} {esc(kind)}" x="{a:.1f}" width="{w:.1f}" '
                            + (f'y="{y}" height="16"/>' if s["state"] == "running" else f'y="{y + 5}" height="6"/>'))
@@ -493,7 +498,8 @@ def _why(items: list[dict]) -> str:
                       f'{fmt_us(r["server_ran_us"])} and waited for the CPU for {fmt_us(r["ready_us"])}, of which '
                       f'{fmt_us(r["own_us"])} was Trace\'s own load.{more}</p></article>')
     return ('<section><h2>Why it was late</h2><p class="muted">Read from the QNX kernel trace of this run. Full bars: '
-            'the thread was running. Thin bars: it was ready but another thread had the CPU.</p>'
+            'the thread was running. Thin bars: it was ready but another thread had the CPU. Dashed boxes: it was '
+            'blocked, waiting for something else.</p>'
             + "".join(blocks) + "</section>")
 
 
@@ -655,6 +661,7 @@ h2{font-size:17px;margin:34px 0 10px;padding-bottom:6px;border-bottom:1px solid 
 .why svg{width:100%;height:auto;font:12px ui-monospace,Consolas,monospace}.why svg text{fill:currentColor}
 .why .p,.why .t{opacity:.65}.why .t{font-size:11px}.why .at{stroke:currentColor;opacity:.45;stroke-dasharray:4 3}
 .why rect{fill:#2a78d6}.why rect.other{fill:#d0661a}.why rect.own{fill:#8a94a2}.why rect.ready{opacity:.4}
+.why rect.blocked{fill:none;stroke:currentColor;stroke-opacity:.4;stroke-dasharray:3 3}
 section>h2{display:flex}
 h4{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink2)}
 .muted{color:var(--ink2)}.small{font-size:12px}

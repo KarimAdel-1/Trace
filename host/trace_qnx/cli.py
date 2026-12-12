@@ -16,6 +16,7 @@ infrastructure error.
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import sys
 import threading
@@ -678,28 +679,30 @@ def _print_why(r: dict, style: Style) -> None:
     lanes = r["lanes"]
     width, lo = 64, lanes["from_us"]
     cell = (lanes["to_us"] - lo) / width
-    full, light = ("#", ".") if not _can_print("█░") else ("█", "░")
+    full, light, rest = ("#", ".", "-") if not _can_print("█░·") else ("█", "░", "·")
     _out("")
     for lane in lanes["threads"]:
         row, prios = [], {}
         for i in range(width):
             a, b = lo + i * cell, lo + (i + 1) * cell
-            share = {"running": 0.0, "ready": 0.0}
+            share = {"running": 0.0, "ready": 0.0, "blocked": 0.0}
             for s in lane["segments"]:
                 d = max(0.0, min(b, s["to_us"]) - max(a, s["from_us"]))
                 share[s["state"]] += d
-                if d:
+                if d and s["state"] != "blocked":
                     prios[s["priority"]] = prios.get(s["priority"], 0) + d
             best = max(share, key=lambda k: share[k])
             row.append(" " if share[best] < cell * 0.25 else
                        style(full, "green" if lane["role"] != "other" else "red") if best == "running"
-                       else style(light, "yellow"))
+                       else style(light, "yellow") if best == "ready" else style(rest, "dim"))
         prio = max(prios, key=lambda k: prios[k]) if prios else "-"
         _out(f"    {lane['process'][:14]:<14} {prio:>4}  {''.join(row)}")
     sent = int((0 - lo) / cell)
     replied = min(width - 1, int((lanes["end_us"] - lo) / cell))
     _out(style(f"    {'':<14} {'prio':>4}  {' ' * sent}^ sent{' ' * max(1, replied - sent - 6)}^ back in {r['client']}", "dim"))
-    _out(style(f"    {full} running   {light} ready, waiting for the CPU", "dim"))
+    waits = {s["what"]: 0 for lane in lanes["threads"] for s in lane["segments"] if s["state"] == "blocked"}
+    _out(style(f"    {full} running   {light} ready, waiting for the CPU"
+               + (f"   {rest} {r['server']} waiting {', '.join(waits)}" if waits else ""), "dim"))
     _out(f"  {r['server']} ran for {fmt_us(r['server_ran_us'])}. Waiting for the CPU: {fmt_us(r['ready_us'])}"
          + (f", of which Trace's own agent {fmt_us(r['own_us'])}" if r["own_us"] else "") + ".")
     _out(style(f"  Kernel trace {r['kernel_us']:.0f} us, measured by Trace {r['trace_us']:.0f} us", "dim"))
@@ -1082,6 +1085,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except BrokenPipeError:
+        return EXIT_OK
+    except OSError as exc:
+        # Windows reports a closed pipe ("trace why latest | head") as EINVAL.
+        if os.name != "nt" or exc.errno != errno.EINVAL or exc.filename is not None or sys.stdout.isatty():
+            raise
+        sys.stdout = open(os.devnull, "w")
         return EXIT_OK
 
 

@@ -186,8 +186,15 @@ def test_mutated_bundles_get_the_same_verdict_and_error(oracle, driver, tmp_path
      "line 4: field M.f (u8 at offset 2) extends past the maximum size of M (2 bytes)"),
     ("kct 1\nservice a b\nmsg M type 0x200 size 3 3\nfield M f u8 2 oneof 1,,2\nend\n",
      "line 4: field f: empty value in oneof list '1,,2'"),
-    ("kct 1\nservice a b\nmsg M type 0x200 size 2 2\nrmsg R type 0x200 size 2 2\nend\n",
-     "line 4: rmsg R: type 0x0200 is already used by M (line 3)"),
+    ("kct 1\nservice a b\nmsg M type 0x200 size 2 2\nmsg R type 0x200 size 2 2\nend\n",
+     "line 4: msg R: type 0x0200 is already used by M (line 3)"),
+    ("kct 1\nservice a b\nmsg M type 1 size 2 2\nrmsg R type 1 size 2 2\nend\n", None),
+    ("kct 1\nservice a b type_at 6\nmsg M type 1 size 8 8\nend\n", None),
+    ("kct 1\nservice a b type_at 6\nmsg M type 1 size 7 7\nend\n",
+     "line 3: msg M: minimum size 7 is too small; every message has its 2-byte type at offset 6"),
+    ("kct 1\nservice a b type_at 63\nend\n", "line 2: type_at 63 is too large; the limit is 62"),
+    ("kct 1\nservice a b offset 6\nend\n",
+     "line 2: expected 'service <service-name> <contract-id> [type_at <offset>]'"),
     ("kct 1\nservice a b\npulse P code 1 period_us 10\nend\n", None),     # jitter is optional
 ])
 def test_lexical_and_numeric_edge_cases(oracle, tmp_path, text, error):

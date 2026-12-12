@@ -193,7 +193,11 @@ static void err_structure(void)
     expect_error(HDR "end now\n", 3, "unexpected 'now' after 'end'");
     expect_error("kct 1\nservice svc/a a\nend\nservice svc/a b\nend\n", 4,
                  "duplicate service 'svc/a' (already declared on line 2)");
-    expect_error("kct 1\nservice svc/a\n", 2, "expected 'service <service-name> <contract-id>'");
+    expect_error("kct 1\nservice svc/a\n", 2, "expected 'service <service-name> <contract-id> [type_at <offset>]'");
+    expect_error("kct 1\nservice svc/a a type_at\n", 2, "expected 'service");
+    expect_error("kct 1\nservice svc/a a type_at 63\n", 2, "type_at 63 is too large; the limit is 62");
+    expect_error("kct 1\nservice svc/a a type_at 6\nmsg A type 1 size 7 7\nend\n", 3,
+                 "every message has its 2-byte type at offset 6");
     expect_error("kct 1\nservice svc/a bad-id\nend\n", 2, "contract id 'bad-id' may only contain");
 }
 

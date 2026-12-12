@@ -201,6 +201,7 @@ static void test_faults(void)
     t->fault_count = 3;
 
     /* Not active yet: nothing applies. */
+    CHECK(trc_faults_type_at(t, "trace_demo/brake_ctrl") == 0);
     CHECK(trc_faults_plan(t, "trace_demo/brake_ctrl", 0, 0x2001, 200, &plan) == 0);
     t->run_active = 1;
 
@@ -362,6 +363,19 @@ static void test_kidx(void)
     m = kidx_msg_by_id(&ix, b, "BRAKE_REQ");
     CHECK(m != NULL && m->type == 0x2001 && !m->is_reply && m->has_reply &&
           strcmp(m->reply, "BRAKE_ACK") == 0 && m->size_max == 16);
+    {
+        static const char *hdr = "kct 1\nservice arm arm type_at 6\nmsg MOVE type 1 size 8 8 reply ACK\n"
+                                 "rmsg ACK type 1 size 108 108\nend\n";
+        const unsigned char mv[8] = { 0x43, 0x52, 0x43, 0x56, 1, 0, 1, 0 };
+        kct_index hx;
+        CHECK(kidx_build(hdr, strlen(hdr), &hx) == 0);
+        CHECK(hx.svcs[0].type_at == 6);
+        CHECK(kidx_read_type(&hx, "arm", mv, sizeof mv) == 1);
+        CHECK(kidx_read_type(&hx, "arm", mv, 7) == 0);
+        CHECK(kidx_read_type(&hx, "other", mv, sizeof mv) == 0x5243);
+        CHECK(kidx_reply_capacity(&hx, "arm", 1) == 108);
+        kidx_free(&hx);
+    }
     m = kidx_msg_by_id(&ix, b, "BRAKE_ACK");
     CHECK(m != NULL && m->is_reply && m->type == 0x2081);
     CHECK(kidx_msg_by_id(&ix, f, "BRAKE_REQ") == NULL);

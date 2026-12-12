@@ -60,6 +60,18 @@ int kservice_find_msg_id(const kservice *s, const char *id)
     return -1;
 }
 
+int kservice_has_type(const kservice *s, size_t len)
+{
+    return len >= (size_t)(s != NULL ? s->type_at : 0) + 2u;
+}
+
+uint16_t kservice_read_type(const kservice *s, const void *data, size_t len)
+{
+    const unsigned char *p = (const unsigned char *)data;
+    size_t at = s != NULL ? s->type_at : 0;
+    return kservice_has_type(s, len) ? (uint16_t)(p[at] | (p[at + 1] << 8)) : 0;
+}
+
 int kservice_find_type(const kservice *s, uint16_t type, int want_reply)
 {
     size_t i;
@@ -332,10 +344,17 @@ static int d_service(kparser *p)
 {
     const char *name, *cid;
     size_t i, n;
+    uint64_t at = 0;
     kservice *s;
 
-    if (p->ntok != 3)
-        FAIL(p, "expected 'service <service-name> <contract-id>'");
+    if (p->ntok != 3 && (p->ntok != 5 || strcmp(p->tok[3], "type_at") != 0))
+        FAIL(p, "expected 'service <service-name> <contract-id> [type_at <offset>]'");
+    if (p->ntok == 5) {
+        if (tok_uint(p, p->tok[4], UINT64_MAX, &at, "type_at") != 0)
+            return -1;
+        if (at > KCT_TYPE_AT_MAX)
+            FAIL(p, "type_at %" PRIu64 " is too large; the limit is %d", at, KCT_TYPE_AT_MAX);
+    }
     if (p->cur != NULL)
         FAIL(p, "service '%s' (opened on line %u) is still open; close it with 'end' first",
              p->cur->name, p->cur->line);
@@ -359,6 +378,7 @@ static int d_service(kparser *p)
         FAIL(p, "out of memory");
     trc_strlcpy(s->name, name, sizeof s->name);
     trc_strlcpy(s->contract_id, cid, sizeof s->contract_id);
+    s->type_at = (uint32_t)at;
     s->line = p->line;
     s->initial = -1;
     p->cur = s;
@@ -399,16 +419,16 @@ static int d_msg(kparser *p, int is_reply)
         FAIL(p, "%s %s: type %s does not fit in 16 bits", dir, m->id, p->tok[3]);
     m->type = (uint16_t)v;
     for (i = 0; i < s->nmsgs; i++)
-        if (s->msgs[i].type == m->type)
+        if (s->msgs[i].type == m->type && s->msgs[i].is_reply == is_reply)
             FAIL(p, "%s %s: type 0x%04x is already used by %s (line %u)", dir, m->id,
                  (unsigned)m->type, s->msgs[i].id, s->msgs[i].line);
 
     if (tok_uint(p, p->tok[5], UINT32_MAX, &smin, "minimum size") != 0 ||
         tok_uint(p, p->tok[6], UINT32_MAX, &smax, "maximum size") != 0)
         return -1;
-    if (smin < 2)
-        FAIL(p, "%s %s: minimum size %" PRIu64 " is too small; every message starts with "
-                "its 2-byte type", dir, m->id, smin);
+    if (smin < (uint64_t)s->type_at + 2u)
+        FAIL(p, "%s %s: minimum size %" PRIu64 " is too small; every message has its 2-byte "
+                "type at offset %lu", dir, m->id, smin, (unsigned long)s->type_at);
     if (smin > smax)
         FAIL(p, "%s %s: minimum size %" PRIu64 " is greater than maximum size %" PRIu64,
              dir, m->id, smin, smax);

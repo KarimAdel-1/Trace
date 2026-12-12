@@ -280,12 +280,6 @@ static int64_t elapsed_ns(uint64_t from, uint64_t to)
     return d > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)d;
 }
 
-static uint16_t read_type(const void *data, size_t len)
-{
-    const unsigned char *p = (const unsigned char *)data;
-    return len >= 2 ? (uint16_t)(p[0] | (p[1] << 8)) : 0;
-}
-
 /* ---------------------------------------------------------------- event plumbing */
 
 static void copy_endpoint(trc_endpoint *dst, const trc_endpoint *src)
@@ -608,8 +602,8 @@ static void observe_send(trc_checker *k, const trc_observation *o)
     trc_event *x;
     char who[TRC_NAME_MAX + 16];
 
-    e->type = read_type(data, len);
-    if (s != NULL && len >= 2) {
+    e->type = kservice_read_type(s, data, len);
+    if (s != NULL && kservice_has_type(s, len)) {
         int mi = kservice_find_type(s, e->type, 0);
         if (mi >= 0) {
             m = &s->msgs[mi];
@@ -639,7 +633,7 @@ static void observe_send(trc_checker *k, const trc_observation *o)
     if (s == NULL)
         return;
 
-    if (len < 2) {
+    if (!kservice_has_type(s, len)) {
         x = viol_begin(k, "unknown_type", e, s->name, "?");
         snprintf(x->expected, sizeof x->expected, "a message type declared in contract %s",
                  s->contract_id);
@@ -743,14 +737,14 @@ static void observe_reply(trc_checker *k, const trc_observation *o, int is_error
     e->src.tid = -1;
     e->src.prio = -1;
     copy_endpoint(&e->dst, &o->src);
-    e->type = failed ? 0 : read_type(data, len);
+    e->type = failed ? 0 : kservice_read_type(s, data, len);
     if (pi >= 0)
         e->latency_ns = elapsed_ns(pe.t_send, o->t_ns);
 
     if (s != NULL) {
         if (pi >= 0 && pe.msg >= 0)
             req = &s->msgs[pe.msg];
-        if (!failed && len >= 2) {
+        if (!failed && kservice_has_type(s, len)) {
             int ri = kservice_find_type(s, e->type, 1);
             if (ri >= 0)
                 got = &s->msgs[ri];
@@ -777,11 +771,11 @@ static void observe_reply(trc_checker *k, const trc_observation *o, int is_error
 
     if (req->reply >= 0) {
         const kmsg *want = &s->msgs[req->reply];
-        if (len < 2 || e->type != want->type) {
+        if (!kservice_has_type(s, len) || e->type != want->type) {
             x = viol_begin(k, "reply.type", e, s->name, req->id);
             snprintf(x->expected, sizeof x->expected, "%s (0x%04x)", want->id,
                      (unsigned)want->type);
-            if (len < 2) {
+            if (!kservice_has_type(s, len)) {
                 snprintf(x->observed, sizeof x->observed, "%lu-byte reply", (unsigned long)len);
                 snprintf(x->message, sizeof x->message, "Reply to %s is %lu bytes; contract "
                          "expects %s", req->id, (unsigned long)len, want->id);

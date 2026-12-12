@@ -654,9 +654,9 @@ class Simulation:
 
     def _msg_id(self, service: str, payload: bytes) -> str | None:
         svc = self.contracts.service(service)
-        if svc is None or len(payload) < 2:
+        if svc is None or not svc.has_type(payload):
             return None
-        m = svc.request_by_type(struct.unpack_from("<H", payload, 0)[0])
+        m = svc.request_by_type(svc.read_type(payload))
         return m.id if m else None
 
     def connect(self, proc: Proc, service: str, on_ok: Callable[[], None]) -> None:

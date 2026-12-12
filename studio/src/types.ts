@@ -404,13 +404,16 @@ export interface Why {
   server_ran_us: number;
   ready_us: number;
   own_us: number;
+  /** What the replying thread was blocked on, longest first. */
+  waits: { state: string; process: string | null; us: number; count: number; what: string }[];
   verdict: 'preempted' | 'slow' | 'blocked';
   sentence: string;
   needs_priority: { component: string; above: number; process: string } | null;
   lanes: {
     from_us: number; to_us: number; end_us: number;
     threads: { process: string; thread: string; role: 'client' | 'server' | 'other';
-      segments: { from_us: number; to_us: number; state: 'running' | 'ready'; priority: number }[] }[];
+      segments: { from_us: number; to_us: number; state: 'running' | 'ready' | 'blocked'; priority: number;
+        what?: string }[] }[];   // what: only on 'blocked', e.g. "for a reply from io-sock"
   };
 }
 

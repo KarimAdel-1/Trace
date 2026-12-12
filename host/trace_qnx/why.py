@@ -4,7 +4,8 @@ A contract violation says that a reply was late. The kernel trace of the same ru
 scheduling decision, so the reason does not have to be guessed: between the client's MsgSend and
 the moment the client ran again, either the threads doing its work were running (the work is too
 slow), or they were ready and another thread had the CPU (a priority problem), or they were
-blocked on something. Trace measures how long each of those took and names the threads.
+blocked on something. Trace measures how long each of those took and names the threads, and for
+a blocked server what it was waiting for.
 
 Nothing here is inferred by a model. Every number is a sum of intervals in the kernel trace.
 """
@@ -26,6 +27,12 @@ MAX_LANES = 7
 MIN_SHARE = 0.02            # threads that ran for less than this share of the wait are summed up
 MARGIN = 0.15               # extra time shown on both sides of the wait
 SEARCH_NS = 50_000_000      # how far the request may be from where the clocks say it is
+#: what a blocked thread waits for, by kernel state; {0} is the process it sent a message to
+WAITS = {kev.SEND: "for {0} to receive its message", kev.REPLY: "for a reply from {0}",
+         kev.RECEIVE: "for a message or pulse", 9: "for a page of memory", 10: "for a signal", 11: "for a signal",
+         12: "in a sleep", 13: "for a mutex", 14: "for a condition variable", 15: "for a thread to finish",
+         16: "for an interrupt", 17: "for a semaphore", 19: "for a read lock", 20: "for a write lock",
+         21: "at a barrier", 26: "for a mutex"}
 OWN_PROCESSES = ("trace-agent", "tracelogger")    # Trace's own load on the target
 
 
@@ -84,12 +91,15 @@ def summarize(ws: Workspace, run: dict, events: list[dict], limit: int = 2000) -
             key, r = (v.get("msg_id"), "unexplained", str(exc).split(" (")[0], None), None
         else:
             top = r["culprits"][0] if r["verdict"] == "preempted" else None
-            key = (r["message"], r["verdict"], top and top["process"], top and top["priority"])
+            waits = r["waits"][0]["process"] if r["verdict"] == "blocked" and r["waits"] else None
+            key = (r["message"], r["verdict"], top["process"] if top else waits, top and top["priority"])
         g = groups.setdefault(key, {"message": key[0], "verdict": key[1], "process": key[2] if r else None,
                                     "priority": key[3], "count": 0, "us": [], "example_seq": v["seq"],
                                     "sentence": r["sentence"] if r else f"Not explained: {key[2]}."})
         g["count"] += 1
-        if r and r["culprits"]:
+        if r and r["verdict"] == "blocked" and r["waits"]:
+            g["us"].append(r["waits"][0]["us"])
+        elif r and r["culprits"]:
             g["us"].append(r["culprits"][0]["us"])
     out = sorted(groups.values(), key=lambda g: -g["count"])
     for g in out:
@@ -170,11 +180,11 @@ def _client_wait(spans, near_ns: int, latency_ns: int) -> tuple[int, int, int]:
     i = max(0, bisect_right(spans, (near_ns - SEARCH_NS,)) - 1)
     while i < len(spans) and spans[i][0] < near_ns + SEARCH_NS:
         a, b, state, _ = spans[i]
-        if state not in (4, 6):                          # SEND, REPLY blocked
+        if state not in (kev.SEND, kev.REPLY):
             i += 1
             continue
         j = i
-        while j < len(spans) and spans[j][2] in (4, 6):
+        while j < len(spans) and spans[j][2] in (kev.SEND, kev.REPLY):
             j += 1
         replied = spans[j - 1][1]
         while j < len(spans) and spans[j][2] != kev.RUNNING:
@@ -283,6 +293,7 @@ def analyze(trace: kev.KernelTrace, events: list[dict], violation_seq: int) -> d
                          "higher_priority": prio > vprio, "system": key[0] not in comp_of,
                          "own": name(key) in OWN_PROCESSES,
                          "inherited_from": _inherited(events, request, reply, key[0], prio)})
+    handler = _handler(spans, workers, replied)
     shown = [c for c in culprits if c["us"] * 1000 >= MIN_SHARE * wait]
 
     result = {
@@ -292,13 +303,14 @@ def analyze(trace: kev.KernelTrace, events: list[dict], violation_seq: int) -> d
         "server_ran_us": us(work_ns), "ready_us": us(lost_ns), "client_ready_us": us(sum(
             i["to"] - i["from"] for i in lost if i["role"] == "client")),
         "culprits": shown, "other_us": us(sum(c["us"] for c in culprits if c not in shown) * 1000),
+        "waits": _waits(trace, spans, handler, t0, replied, name, us),
         "dropped": trace.dropped,
         # What Trace itself cost this request: its agent and the trace logger, which the product
         # would not have.
         "own_us": us(sum(_overlap([(a, b) for a, b, _ in r["spans"]], i["from"], i["to"])
                          for k, r in ran.items() if name(k) in OWN_PROCESSES for i in lost)),
         "needs_priority": None,
-        "lanes": _lanes(trace, spans, client, workers, shown, ran, name, t0, replied, t1),
+        "lanes": _lanes(trace, spans, client, workers, handler, shown, ran, name, t0, replied, t1),
     }
     result["verdict"], result["sentence"] = _sentence(result)
     top = next((c for c in shown if not c["own"]), None)
@@ -306,6 +318,34 @@ def analyze(trace: kev.KernelTrace, events: list[dict], violation_seq: int) -> d
             and top["kept_waiting"] == result["server"] and top["kept_waiting_priority"] == request["src"].get("prio")):
         result["needs_priority"] = {"component": result["client"], "above": top["priority"], "process": top["process"]}
     return result
+
+
+def _handler(spans, workers, replied: int) -> tuple[int, int] | None:
+    """The server thread that replied: the one that was running when the client was released."""
+    for key in workers:
+        for _a, _b, state, _prio in _clip(spans[key], replied - 1, replied + 1):
+            if state == kev.RUNNING:
+                return key
+    return None
+
+
+def _waits(trace, spans, handler, lo: int, hi: int, name, us) -> list[dict]:
+    """What the replying thread was blocked on, longest first."""
+    total: dict[tuple[int, int | None], list[int]] = {}
+    for start, end, state, _prio in spans.get(handler, ()):
+        a, b = max(start, lo), min(end, hi)
+        if b <= a or state not in WAITS:
+            continue
+        to = trace.sent_to.get(handler, {}).get(start)
+        entry = total.setdefault((state, to), [0, 0])
+        entry[0] += b - a
+        entry[1] += 1
+    out = []
+    for (state, to), (ns, count) in sorted(total.items(), key=lambda kv: -kv[1][0]):
+        process = name((to, 0)) if to is not None else None
+        out.append({"state": kev.STATE_NAMES[state], "process": process, "us": us(ns), "count": count,
+                    "what": WAITS[state].format(process or "another process")})
+    return out
 
 
 def _inherited(events: list[dict], request: dict, reply: dict, pid: int, prio: int) -> dict | None:
@@ -359,12 +399,18 @@ def _sentence(r: dict) -> tuple[str, str]:
     if ran >= 0.5 * wait:
         return "slow", (f"{r['server']} itself ran for {fmt_us(ran)} of the {fmt_us(wait)}. "
                         "Nothing kept it from the CPU, so a priority change will not help: the work takes too long.")
+    if r["waits"] and r["waits"][0]["us"] >= 0.3 * wait:
+        w = r["waits"][0]
+        return "blocked", (f"{r['server']} waited {fmt_us(w['us'])} {w['what']}"
+                           + (f" (in {w['count']} waits)" if w["count"] > 1 else "")
+                           + f". In the {fmt_us(wait)} it ran for only {fmt_us(ran)} and waited for the CPU for "
+                           f"{fmt_us(ready)}, so the time went to what it waited for, not to its own work.")
     return "blocked", (f"{r['server']} was blocked for most of the {fmt_us(wait)}. It ran for {fmt_us(ran)} and waited "
                        f"for the CPU for {fmt_us(ready)}, so it was waiting for something else, such as a timer, "
                        "a lock or another server.")
 
 
-def _lanes(trace, spans, client, workers, culprits, ran, name, t0, replied, t1) -> dict:
+def _lanes(trace, spans, client, workers, handler, culprits, ran, name, t0, replied, t1) -> dict:
     """What to draw: one lane per thread that matters, over the wait and a little around it."""
     pad = int((t1 - t0) * MARGIN)
     lo, hi = t0 - pad, t1 + pad
@@ -372,6 +418,8 @@ def _lanes(trace, spans, client, workers, culprits, ran, name, t0, replied, t1) 
     keys += [(k, "server") for k in sorted(workers, key=lambda k: -ran.get(k, {"ns": 0})["ns"])
              if ran.get(k, {"ns": 0})["ns"] + sum(b - a for a, b, s, _ in _clip(spans[k], t0, replied) if s == kev.READY)
              >= MIN_SHARE * (t1 - t0)][:2]
+    if handler is not None and all(handler != k for k, _ in keys):
+        keys.append((handler, "server"))                 # it was blocked, and the empty lane shows it
     for c in culprits:
         key = (c["pid"], c["tid"])
         if all(key != k for k, _ in keys) and len(keys) < MAX_LANES:
@@ -381,6 +429,13 @@ def _lanes(trace, spans, client, workers, culprits, ran, name, t0, replied, t1) 
     lanes = []
     for key, role in keys:
         segs: list[list] = []
+        waiting = []                                     # what the replying thread was blocked on
+        for start, end, state, prio in spans[key] if key == handler else ():
+            a, b = max(start, t0), min(end, replied)
+            if state in WAITS and b - a >= MIN_SHARE * (t1 - t0):
+                to = trace.sent_to.get(key, {}).get(start)
+                waiting.append({"from_us": us(a), "to_us": us(b), "state": "blocked", "priority": prio,
+                                "what": WAITS[state].format(name((to, 0)) if to is not None else "another process")})
         for a, b, state, prio in _clip(spans[key], lo, hi):
             if state not in (kev.RUNNING, kev.READY):
                 if segs and segs[-1][2] == "blocked" and segs[-1][1] == a:
@@ -394,6 +449,8 @@ def _lanes(trace, spans, client, workers, culprits, ran, name, t0, replied, t1) 
             else:
                 segs.append([a, b, kind, prio])
         lanes.append({"process": name(key), "thread": trace.threads.get(key) or f"thread {key[1]}", "role": role,
-                      "segments": [{"from_us": us(a), "to_us": us(b), "state": s, "priority": p}
-                                   for a, b, s, p in segs if s != "blocked" and b - a >= smallest]})
+                      "segments": sorted(
+                          [{"from_us": us(a), "to_us": us(b), "state": s, "priority": p}
+                           for a, b, s, p in segs if s != "blocked" and b - a >= smallest] + waiting,
+                          key=lambda s: s["from_us"])})
     return {"from_us": us(lo), "to_us": us(hi), "end_us": us(t1), "threads": lanes}

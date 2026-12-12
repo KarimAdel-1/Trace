@@ -68,6 +68,8 @@ int kidx_build(const char *text, size_t len, kct_index *ix)
             s = &ix->svcs[ix->nsvcs];
             agent_strlcpy(s->name, t[1], sizeof s->name);
             agent_strlcpy(s->contract, t[2], sizeof s->contract);
+            s->type_at = nt >= 5 && strcmp(t[3], "type_at") == 0 && trc_parse_number(t[4], &v) == 0
+                             ? (uint32_t)v : 0;
             svc = (int)ix->nsvcs++;
         } else if (strcmp(t[0], "end") == 0) {
             svc = -1;
@@ -178,6 +180,13 @@ const kidx_pulse_t *kidx_pulse_by_id(const kct_index *ix, int svc, const char *i
         if (ix->pulses[i].svc == svc && strcmp(ix->pulses[i].id, id) == 0)
             return &ix->pulses[i];
     return NULL;
+}
+
+uint16_t kidx_read_type(const kct_index *ix, const char *service, const void *msg, size_t len)
+{
+    int svc = kidx_service(ix, service);
+    size_t at = svc >= 0 ? ix->svcs[svc].type_at : 0;
+    return len >= at + 2 ? trc_read_u16le((const unsigned char *)msg + at) : 0;
 }
 
 size_t kidx_reply_capacity(const kct_index *ix, const char *service, uint16_t type)

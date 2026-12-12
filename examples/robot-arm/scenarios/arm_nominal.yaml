@@ -1,0 +1,11 @@
+scenario: arm_nominal
+description: "The project's own benchmark client at 20 Hz against control_core in dry-run, with nothing else running."
+contracts: [control_core]
+duration_ms: 10000
+trace: true
+launch:
+  - {component: control_core, path: /proc/boot/control_core.qnx, args: ["--dry-run", "--endpoint", "vcr/control_core"], priority: 10}
+  - {component: bench_client, path: /proc/boot/bench_client.qnx, args: ["--endpoint", "vcr/control_core", "--rate-hz", "20", "--count", "100000"], priority: 10}
+expect:
+  - {no_violation: "*"}
+  - {max_latency_us: 2000, message: MOTION}

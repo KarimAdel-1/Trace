@@ -75,7 +75,7 @@ uint64_t outq_dropped(void);
 
 /* ------------------------------------------------------------------ kidx.c */
 
-typedef struct { char name[TRC_SERVICE_MAX]; char contract[TRC_NAME_MAX]; } kidx_service_t;
+typedef struct { char name[TRC_SERVICE_MAX]; char contract[TRC_NAME_MAX]; uint32_t type_at; } kidx_service_t;
 typedef struct {
     int      svc;
     char     id[TRC_NAME_MAX];
@@ -101,6 +101,8 @@ int  kidx_service(const kct_index *ix, const char *name);
 const kidx_msg_t   *kidx_msg_by_id(const kct_index *ix, int svc, const char *id);
 const kidx_field_t *kidx_field(const kct_index *ix, int svc, const char *msg, const char *field);
 const kidx_pulse_t *kidx_pulse_by_id(const kct_index *ix, int svc, const char *id);
+/* The 16-bit type of a message for `service`, 0 if it is too short to carry one. */
+uint16_t kidx_read_type(const kct_index *ix, const char *service, const void *msg, size_t len);
 /* Largest reply the contract allows for request `type` on `service`, 0 if unknown. */
 size_t kidx_reply_capacity(const kct_index *ix, const char *service, uint16_t type);
 

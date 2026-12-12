@@ -45,7 +45,8 @@ the `.kev`), it does not replace it.
    **Cause of a late reply** (`trace why`): the host reads the `.kev` itself (`kev.py`). The markers tie the
    two clocks together, which locates the late request on the kernel timeline. `why.py` then sums which
    threads were RUNNING while the server or client was READY, and reports the priority each ran
-   at, where it was inherited from, and Trace's own share.
+   at, where it was inherited from, and Trace's own share. If the server was blocked instead, the trace's
+   send events name the process it waited for.
    **Priority search** (`trace tune`): `tune.py` repeats a scenario with one component at different
    priorities, starting beside the priorities already in use, and bisects to the edges of the range in which
    every contract holds.

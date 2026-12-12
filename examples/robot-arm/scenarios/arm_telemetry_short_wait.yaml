@@ -1,0 +1,13 @@
+# Needs the project's mock robot on the PC: python qnx-emulator/mock_ur_server.py --host 127.0.0.1
+# 10.0.2.2 is the PC as seen from QEMU.
+scenario: arm_telemetry_short_wait
+description: "arm_telemetry with the telemetry wait cut from 20 ms to 1 ms, using an option control_core already has."
+contracts: [control_core]
+duration_ms: 10000
+trace: true
+launch:
+  - {component: control_core, path: /proc/boot/control_core.qnx, args: ["--robot-ip", "10.0.2.2", "--with-telemetry", "--telemetry-timeout-ms", "1", "--endpoint", "vcr/control_core"], priority: 10}
+  - {component: bench_client, path: /proc/boot/bench_client.qnx, args: ["--endpoint", "vcr/control_core", "--rate-hz", "20", "--count", "100000"], priority: 10}
+expect:
+  - {no_violation: "*"}
+  - {max_latency_us: 2000, message: MOTION}

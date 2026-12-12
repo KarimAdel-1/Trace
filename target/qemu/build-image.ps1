@@ -10,10 +10,17 @@
   Requires QNX SDP 8.0. The SDP location defaults to $env:USERPROFILE\qnx800 and can be
   overridden with -Sdp or the QNX_SDP environment variable.
 
+.PARAMETER Add
+  Programs to put in the image as well, for testing your own code: they appear in /proc/boot
+  under their file names. Use a comma between paths.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -Command "target\qemu\build-image.ps1 -Add C:\work\my_server,C:\work\my_client"
 #>
 param(
+    [string[]]$Add = @(),
     [string]$Sdp = $(if ($env:QNX_SDP) { $env:QNX_SDP } else { Join-Path $env:USERPROFILE 'qnx800' })
 )
 $ErrorActionPreference = 'Stop'
@@ -36,8 +43,19 @@ Write-Host "==> Building target binaries (qcc, x86_64)"
 cmd /c "call `"$envBat`" >nul && make -C `"$target`" build-x86_64"
 if ($LASTEXITCODE -ne 0) { throw "make failed ($LASTEXITCODE)" }
 
+if ($Add) {
+    $extra = foreach ($p in $Add) {
+        $f = Get-Item -LiteralPath $p
+        Write-Host "==> Adding $($f.Name)"
+        '[perms=0755] "/proc/boot/{0}"="{1}"' -f $f.Name, $f.FullName.Replace('\', '/')
+    }
+    $custom = Join-Path $out 'custom.build'
+    [IO.File]::WriteAllText($custom, (@([IO.File]::ReadAllText($build)) + $extra -join "`n") + "`n")
+    $build = $custom
+}
+
 Write-Host "==> Building boot image with mkifs"
 # mkifs drops debug symbol files (*.sym) in the working directory: run it inside out\.
 cmd /c "call `"$envBat`" >nul && cd /d `"$out`" && set MKIFS_PATH=$search&& mkifs -v `"$build`" `"$ifs`""
-if ($LASTEXITCODE -ne 0) { throw "mkifs failed ($LASTEXITCODE)" }
+if ($LASTEXITCODE -ne 0) { throw "mkifs failed ($LASTEXITCODE). If QEMU is running from this image, stop it and build again." }
 Write-Host "==> $ifs ($([math]::Round((Get-Item $ifs).Length / 1MB, 1)) MB)"

@@ -28,8 +28,8 @@ OPT        ?= -O2 -g
 WARN       ?= -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation
 DEFS       ?= -D_QNX_SOURCE
 INCLUDES   := -I$(TOP)/engine/include -I$(TOP)/common
-# Header dependencies via the preprocessor; -Wp is documented qcc pass-through. Set DEPFLAGS= to disable.
-DEPFLAGS   ?= -Wp,-MMD,$(@:.o=.d)
+# Header dependencies via the preprocessor (-MT: the .d must name the object with its directory); -Wp is documented qcc pass-through. Set DEPFLAGS= to disable.
+DEPFLAGS   ?= -Wp,-MMD,$(@:.o=.d),-MT,$@
 CFLAGS_ALL  = $(CSTD) $(OPT) $(WARN) $(DEFS) $(INCLUDES) $(DEPFLAGS) $(EXTRA_CFLAGS)
 
 AGENT_LIBS ?= -lsocket -lm

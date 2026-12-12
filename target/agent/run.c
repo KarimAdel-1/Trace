@@ -665,6 +665,7 @@ static int resolve_faults(run_t *r, char *err, size_t errlen)
             if (m != NULL && !m->is_reply) {
                 e->match = TRC_MATCH_MSG;
                 e->type_or_code = m->type;
+                e->type_at = r->kidx->svcs[svc].type_at;
             } else if ((p = kidx_pulse_by_id(r->kidx, svc, f->msg_id)) != NULL) {
                 e->match = TRC_MATCH_PULSE;
                 e->type_or_code = (uint32_t)p->code;

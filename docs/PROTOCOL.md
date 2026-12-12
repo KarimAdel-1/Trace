@@ -11,9 +11,10 @@ contract: brake_ctrl            # unique id, [a-z0-9_]+
 version: 1
 service: trace_demo/brake_ctrl   # name passed to name_attach()/name_open()
 description: Brake controller command interface
+type_offset: 0                  # optional, default 0: where the message type is (0..62)
 messages:
   - id: BRAKE_INIT              # [A-Z0-9_]+
-    type: 0x2000                # u16, first two bytes of the message (little-endian)
+    type: 0x2000                # u16 at type_offset (little-endian)
     size: 4                     # exact size, or {min: 4, max: 64}
     reply: BRAKE_ACK            # id of a reply message, or omit / null for no reply
     reply_within_us: 5000       # optional deadline from MsgSend start to reply received
@@ -52,10 +53,14 @@ messages of that id on that service). `stub:` values: a number, or `"$request.<f
 from the request that is being answered (same name must exist in the request message).
 If `protocol` is omitted, any order is legal.
 
+`type_offset` is for messages that start with a header, such as a magic number and a version, before
+their type. It applies to every message and reply of the service. A request and a reply may use the
+same type number, because the direction tells them apart.
+
 Host compiler diagnostics (errors fail compilation; warnings are reported):
-- error: duplicate ids/types, field outside message size, overlapping fields, unknown reply id,
+- error: duplicate ids, a type used by two messages or by two replies, field overlapping the type, field outside message size, overlapping fields, unknown reply id,
   range lo>hi, stub refers to unknown field, transition on unknown message, type not u16.
-- warning: type < 0x0200 (collides with QNX `_IO_*` message range), reply without reply_within_us,
+- warning: type < 0x0200 with `type_offset: 0` (collides with QNX `_IO_*` message range), reply without reply_within_us,
   message never reachable in the protocol, pulse code outside `_PULSE_CODE_MINAVAIL..MAXAVAIL` (0..127).
 
 ---------------------------------------------------------------------------------------------------
@@ -67,7 +72,7 @@ contain many services.
 
 ```
 kct 1
-service <service-name> <contract-id>
+service <service-name> <contract-id> [type_at <0..62>]
 msg <ID> type <u16> size <min> <max> [reply <REPLY_ID>] [within_us <n>] [min_prio <n>]
 rmsg <REPLY_ID> type <u16> size <min> <max>
 field <MSG_OR_REPLY_ID> <name> <ftype> <offset> [eq <v>] [range <lo> <hi>] [oneof <v1,v2,...>] [monotonic]
@@ -78,7 +83,7 @@ trans <FROM> <MSG_ID> <TO>
 end
 ```
 
-`end` closes the current `service`. Lines between `service` and `end` belong to it. Limits (engine
+`type_at` is the offset of the u16 message type, 0 when absent. `end` closes the current `service`. Lines between `service` and `end` belong to it. Limits (engine
 MUST reject beyond these with a clear error): 32 services, 64 messages+replies per service, 32 fields
 per message, 16 pulses per service, 32 states, 128 transitions, names ≤ 63 chars, service names ≤ 127.
 

@@ -115,7 +115,8 @@ static int conn_for(const char *service, int32_t *server_pid)
  * (an observed server or stub reports the exact length). */
 static size_t reply_buffer_size(const char *service, const unsigned char *msg, size_t len)
 {
-    size_t cap = len >= 2 ? kidx_reply_capacity(&g_agent.kidx, service, trc_read_u16le(msg)) : 0;
+    size_t cap = kidx_reply_capacity(&g_agent.kidx, service,
+                                     kidx_read_type(&g_agent.kidx, service, msg, len));
     return cap > 0 && cap <= REPLAY_REPLY_MAX ? cap : REPLAY_REPLY_MAX;
 }
 
@@ -174,7 +175,7 @@ static void *replay_main(void *arg)
         memcpy(buf, sd->payload, sd->len);
         now = trc_mono_ns();
         trc_faults_plan(g_agent.faults, sd->service, 0,
-                         sd->len >= 2 ? trc_read_u16le(buf) : 0, now, &plan);
+                         kidx_read_type(&g_agent.kidx, sd->service, buf, sd->len), now, &plan);
         corr = run_next_corr();
         for (k = 0; k < plan.napplied; k++)
             record(TRC_REC_FAULT, now, corr, sd->service, server_pid, 0, plan.applied[k],

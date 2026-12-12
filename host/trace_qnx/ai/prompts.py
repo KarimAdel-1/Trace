@@ -178,10 +178,11 @@ One YAML document per service contract:
 contract: brake_ctrl            # unique id, lowercase [a-z0-9_]+
 version: 1
 service: trace_demo/brake_ctrl   # name passed to name_attach()/name_open()
+type_offset: 0                  # optional: where the u16 type is, if not at the start (0..62)
 description: Brake controller command interface
 messages:
   - id: BRAKE_INIT              # uppercase [A-Z0-9_]+
-    type: 0x2000                # u16, first two bytes of the message (little-endian)
+    type: 0x2000                # u16 at type_offset (little-endian)
     size: 4                     # exact size in bytes, or {min: 4, max: 64}
     reply: BRAKE_ACK            # id of a reply in `replies`, or omit for no reply
     reply_within_us: 5000       # optional deadline from MsgSend start to reply received
@@ -220,15 +221,20 @@ optional and combinable: `eq: v`, `range: [lo, hi]` (inclusive), `oneof: [v, ...
 "$request.<field>" (copy a field of the same name from the request being answered).
 Pulses: `id`, `code` (0..127), optional `period_us` and `jitter_us`.
 
-The compiler rejects (errors): duplicate ids or types, a field extending past the message size,
+The compiler rejects (errors): duplicate ids, two messages or two replies with the same type (a
+request and a reply may share one), a field that overlaps the type, a field extending past the message size,
 overlapping fields, unknown reply id, range lo > hi, stub referring to an unknown field,
 transition on an unknown message, type not a u16.
 It warns about: type < 0x0200 (collides with QNX _IO_* messages), reply without
 reply_within_us, a message unreachable in the protocol, pulse code outside 0..127.
 
 ## Conventions for drafting
-- Every message and reply begins with `uint16_t type` at offset 0; do not list it as a field.
-  Choose user message types >= 0x1000; give replies distinct types (e.g. request | 0x80).
+- Every message and reply carries a 16-bit type, and `type_offset` says where. Read it from the
+  header: with `uint32_t magic; uint16_t version; uint16_t type;` it is `type_offset: 6`. It is the
+  same for every message and reply of the service. Leave `type_offset` out when it is 0. Do not list
+  the type as a field, but do list the header fields before it (a magic number is `eq`).
+- If the header defines type numbers, use them unchanged. Only when there are none, choose types
+  >= 0x1000 and give replies distinct types (e.g. request | 0x80).
 - Compute offsets from the C header exactly. Assume packed little-endian layout when the struct is
   declared packed; otherwise apply natural alignment (u16 on 2, u32/f32 on 4, u64/f64 on 8) and
   say so in notes. Message size = sizeof(struct) including trailing padding.

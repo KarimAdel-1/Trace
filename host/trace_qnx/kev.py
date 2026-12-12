@@ -1,7 +1,7 @@
 """Read QNX kernel event traces (``.kev``, written by ``tracelogger -w``) without the SDP.
 
-Only what scheduling analysis needs is kept: thread states, process and thread names, and the
-string events Trace inserts. The layout is documented in ``<sys/trace.h>``: a text header, the
+Only what scheduling analysis needs is kept: thread states, which server a blocked thread sent
+its message to, process and thread names, and the string events Trace inserts. The layout is documented in ``<sys/trace.h>``: a text header, the
 system page, then 16-byte events (``traceevent_t``: one header word, the low half of the clock,
 two data words). Events longer than two words continue in further entries with the same header.
 """
@@ -13,13 +13,14 @@ from array import array
 from dataclasses import dataclass, field
 
 _HEADER_END = b"TRACE_HEADER_END::"
-_CLASS_CONTROL, _CLASS_THREAD, _CLASS_USER = 1, 4, 6
+_CLASS_CONTROL, _CLASS_COMM, _CLASS_THREAD, _CLASS_USER = 1, 7, 4, 6
 _CONTROL_TIME, _CONTROL_DROPPED = 1, 8
+_SEND_MESSAGE = 0                       # a COMM event: (rcvid, pid of the receiving process)
 _MAX_STATE = 64                         # thread state changes are events below this number
 _PROC_NAME, _THREAD_NAME = 3 << 6, 5 << 6
 _SIMPLE, _BEGIN, _CONTINUE, _END = range(4)
 
-RUNNING, READY = 1, 2
+RUNNING, READY, SEND, RECEIVE, REPLY = 1, 2, 4, 5, 6
 #: ``<sys/states.h>``; 24 and up are only used by kernel tracing
 STATE_NAMES = {0: "dead", 1: "running", 2: "ready", 3: "stopped", 4: "send", 5: "receive", 6: "reply",
                7: "mq_send", 8: "mq_receive", 9: "waitpage", 10: "sigsuspend", 11: "sigwaitinfo",
@@ -42,6 +43,8 @@ class KernelTrace:
     states: list[tuple[int, int, int, int, int, int]] = field(default_factory=list)
     #: ``(t_ns, code, text)`` of string events inserted with TraceEvent()
     user: list[tuple[int, int, str]] = field(default_factory=list)
+    #: per sending thread: ``{t_ns: pid}``, the process it sent to when it blocked at that moment
+    sent_to: dict[tuple[int, int], dict[int, int]] = field(default_factory=dict)
     processes: dict[int, str] = field(default_factory=dict)
     threads: dict[tuple[int, int], str] = field(default_factory=dict)
     dropped: bool = False                # the kernel lost events, so gaps are possible
@@ -87,9 +90,10 @@ def parse(data: bytes) -> KernelTrace:
     high: dict[int, int] = {}            # per CPU: high half of the clock, and the last low half
     low: dict[int, int] = {}
     partial: dict[int, list[int]] = {}   # per CPU: data words of an unfinished event
+    sending: dict[int, int] = {}         # per CPU: receiver of a message whose sender has not blocked yet
     for i, head in enumerate(words[0::4]):
         cls = (head >> 10) & 0x1F
-        if cls != _CLASS_THREAD and cls != _CLASS_USER and cls != _CLASS_CONTROL:
+        if cls != _CLASS_THREAD and cls != _CLASS_USER and cls != _CLASS_CONTROL and cls != _CLASS_COMM:
             continue
         at, cpu, code, shape = i * 4, (head >> 24) & 0x3F, head & 0x3FF, head >> 30
         lsb, d0, d1 = words[at + 1], words[at + 2], words[at + 3]
@@ -112,13 +116,22 @@ def parse(data: bytes) -> KernelTrace:
             continue
         vals = partial.pop(cpu, []) + [d0, d1] if shape == _END else [d0, d1]
         t_ns = ((high[cpu] << 32) | lsb) * 1_000_000_000 // cps
-        if cls == _CLASS_USER:
+        if cls == _CLASS_COMM:
+            if code == _SEND_MESSAGE:
+                sending[cpu] = vals[1]
+        elif cls == _CLASS_USER:
             out.user.append((t_ns, code, _words_text(vals)))
         elif code in NOT_STATES:
             continue
         elif code < _MAX_STATE:
             prio = vals[2] if len(vals) > 2 else -1
             out.states.append((t_ns, cpu, vals[0], vals[1], code, prio))
+            # The sender blocks before any other thread runs on its CPU; if another runs first, the
+            # send was interrupted and the kernel will log it again.
+            if cpu in sending and code in (RUNNING, SEND, REPLY):
+                to = sending.pop(cpu)
+                if code != RUNNING:
+                    out.sent_to.setdefault((vals[0], vals[1]), {})[t_ns] = to
         elif code == _PROC_NAME:
             out.processes[vals[1]] = _words_text(vals[2:])
         elif code == _THREAD_NAME:

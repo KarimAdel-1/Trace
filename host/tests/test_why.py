@@ -36,6 +36,9 @@ class Kev:
     def state(self, us: float, who: tuple[int, int], state: int, prio: int, cpu: int = 0) -> None:
         self._put(BASE + int(us * 1000), 4 << 10 | state, [who[0], who[1], prio, 2], cpu)
 
+    def send(self, us: float, to: int, cpu: int = 0) -> None:
+        self._put(BASE + int(us * 1000), 7 << 10 | 0, [0x10001, to], cpu)
+
     def _text(self, text: str) -> list[int]:
         raw = text.encode() + b"\0" * (4 - len(text.encode()) % 4)
         return list(struct.unpack(f"<{len(raw) // 4}I", raw))
@@ -178,7 +181,7 @@ def test_slow_work_is_not_blamed_on_scheduling():
     assert "a priority change will not help" in r["sentence"]
 
 
-def test_a_blocked_server_is_neither_slow_nor_preempted():
+def test_a_server_that_sleeps_is_neither_slow_nor_preempted():
     k = Kev()
     k.state(0, CLIENT, RUN, 10)
     k.state(0, SERVER, RECEIVE, 20)
@@ -189,7 +192,45 @@ def test_a_blocked_server_is_neither_slow_nor_preempted():
     k.state(9000, SERVER, RECEIVE, 20)
     k.state(9000, CLIENT, RUN, 10)
     k.user(9010, "trace violation seq=6 x")
-    assert why.analyze(kev.parse(k.bytes()), events(8000), 6)["verdict"] == "blocked"
+    r = why.analyze(kev.parse(k.bytes()), events(8000), 6)
+    assert r["verdict"] == "blocked"
+    assert r["waits"] == [{"state": "nanosleep", "process": None, "us": 7000.0, "count": 1, "what": "in a sleep"}]
+    assert "brake_ctrl waited 7.00 ms in a sleep." in r["sentence"]
+
+
+def test_names_the_server_that_a_blocked_server_waited_for():
+    k = Kev()
+    k.process(7, "proc/boot/io-sock")
+    k.state(0, CLIENT, RUN, 10)
+    k.state(0, SERVER, RECEIVE, 20)
+    k.send(999, 21)
+    k.state(1000, CLIENT, REPLY, 10)
+    k.state(1000, SERVER, RUN, 10)
+    k.state(1100, (21, 2), 12, 10)                    # another thread of the server, asleep throughout
+    k.send(1499, 7)
+    k.state(1500, SERVER, REPLY, 10)
+    k.state(1500, HOG, RUN, 5)                        # lower priority, so it took nothing
+    k.state(8500, SERVER, RUN, 10)
+    k.state(9000, SERVER, RECEIVE, 20)
+    k.state(9000, CLIENT, RUN, 10)
+    k.user(9010, "trace violation seq=6 x")
+    t = kev.parse(k.bytes())
+    assert set(t.sent_to) == {CLIENT, SERVER}
+    r = why.analyze(t, events(8000), 6)
+    assert r["verdict"] == "blocked"
+    assert [(w["process"], w["us"]) for w in r["waits"]] == [("io-sock", 7000.0)]
+    assert "brake_ctrl waited 7.00 ms for a reply from io-sock." in r["sentence"]
+    lane = next(x for x in r["lanes"]["threads"] if x["role"] == "server")
+    assert [s["what"] for s in lane["segments"] if s["state"] == "blocked"] == ["for a reply from io-sock"]
+
+
+def test_an_interrupted_send_is_not_paired_with_a_later_block():
+    k = Kev()
+    k.state(0, SERVER, RUN, 10)
+    k.send(10, 7)
+    k.state(11, HOG, RUN, 30)
+    k.state(12, HOG, REPLY, 30)
+    assert kev.parse(k.bytes()).sent_to == {}
 
 
 @pytest.mark.parametrize("change, message", [

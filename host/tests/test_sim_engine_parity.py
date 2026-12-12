@@ -319,6 +319,14 @@ end
 service test/plain plain
 msg ECHO type 0x10 size 2 2
 end
+service test/header header type_at 6
+msg MOVE type 1 size 12 12 reply ACK within_us 1000
+field MOVE magic u32 0 eq 0x56435243
+field MOVE seq u32 8 monotonic
+rmsg ACK type 1 size 12 12
+field ACK seq u32 8
+stub ACK seq $req.seq
+end
 """
 
 CLIENT = Endpoint("client", 300, 3, 25)
@@ -395,6 +403,18 @@ def _edge_items() -> list:
     reply(send(b"\x10\x00\x00", svc="test/plain"), b"", svc="test/plain", status=-4, kind=OBS_ERROR)
     reply(send(b"\x10\x00", svc="test/nocontract"), b"\x00\x00", svc="test/nocontract")
     reply(77, b"", status=-5, svc="test/nocontract", kind=OBS_ERROR)
+    # A service whose type sits behind a magic number, with type 1 for both request and reply.
+    def move(seq=1, mtype=1, magic=0x56435243) -> bytes:
+        return struct.pack("<IHHI", magic, 1, mtype, seq)
+    hdr = {"svc": "test/header"}
+    reply(send(move(), **hdr), move(), **hdr)
+    reply(send(move(1, magic=7), **hdr), move(2), dt=2_000_000, **hdr)   # eq, monotonic, late
+    reply(send(move(3), **hdr), move(3, mtype=2), **hdr)                 # reply.type
+    reply(send(move(4), **hdr), move(4)[:7], **hdr)                      # reply too short for a type
+    reply(send(move(5)[:7], **hdr), b"", **hdr)                          # request too short for a type
+    reply(send(move(6, mtype=9), **hdr), move(6), **hdr)                 # unknown type
+    items.append(("stub", ("test/header", move(0xABCD))))
+    items.append(("stub", ("test/header", move()[:7])))
     pulse(5, 100_000, 1)
     pulse(5, 2_050_000, 2)                                       # within jitter
     pulse(5, 2_400_000, 3)                                       # pulse.period (late)

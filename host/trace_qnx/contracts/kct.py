@@ -64,7 +64,8 @@ def render_service(model: dict) -> list[str]:
     if desc:
         comment += f": {desc}"
     lines.append(comment)
-    lines.append(f"service {model['service']} {model['id']}")
+    at = f" type_at {model['type_offset']}" if model.get("type_offset") else ""
+    lines.append(f"service {model['service']} {model['id']}{at}")
 
     for m in model.get("messages") or []:
         parts = ["msg", m["id"], "type", fmt_type(m["type"]), "size", str(m["size_min"]), str(m["size_max"])]
@@ -77,11 +78,14 @@ def render_service(model: dict) -> list[str]:
         lines.append(" ".join(parts))
         lines.extend(_field_line(m["id"], f) for f in m.get("fields") or [])
 
+    answered = {m.get("reply") for m in model.get("messages") or []}
     for r in model.get("replies") or []:
         lines.append(" ".join(["rmsg", r["id"], "type", fmt_type(r["type"]), "size",
                                str(r["size_min"]), str(r["size_max"])]))
         lines.extend(_field_line(r["id"], f) for f in r.get("fields") or [])
-        for field_name, value in (r.get("stub") or {}).items():
+        # A stub never sends a reply that no request expects. Its values would be unused, and the engine
+        # rejects one that copies a request field, because there is no request to copy it from.
+        for field_name, value in (r.get("stub") or {}).items() if r["id"] in answered else ():
             lines.append(f"stub {r['id']} {field_name} {_stub_value(value)}")
 
     for p in model.get("pulses") or []:

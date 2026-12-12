@@ -1,4 +1,4 @@
-# Trace demo video script (target length 2:48, hard limit 3:00)
+# Trace demo video script (target length 2:50, hard limit 3:00)
 
 One story, recorded on a real QNX 8.0 kernel. A brake reply misses its 5 ms deadline. Trace names the thread that
 caused it. The obvious fix breaks the radar instead. Trace then measures the priority that works.
@@ -50,10 +50,10 @@ record it once and cut the wait.
 | **1:22–1:44** | `priority_overcorrected` (fusion at 40). Brake bars under the line, radar bars over it, **FAIL**. Show its **Why** sentence | "So raise the priority. That's what we did: 40. The brake is fine now, but the radar is late, more than two hundred times. Now the brake work keeps the radar handler waiting. We moved the bug." |
 | **1:44–2:16** | Back on the first run, click **Find a safe priority**, then **Find the safe range**. The map fills in, sped up, with "sped up" on screen. End on **Run fusion at priority 32** and the green band | "Instead of guessing, let Trace measure it. It runs the system at different priorities and checks every contract each time. Below 31, the brake is late. Above 34, the radar is late. 32 is safe. And our own contract was wrong: we asked for 15." |
 | **2:16–2:28** | Click **Keep as a regression test**; show the new scenario; run it; green **PASS** | "One click keeps that as a test, so nobody can break it quietly." |
-| **2:28–2:40** | `trace why` on the run with `io-sock`, or `docs/evidence/qnx-why-2026-12-12.txt` at #881 | "It finds things we didn't plant. In this run the culprit was a thread of the network stack that we didn't know existed." |
-| **2:40–2:48** | End card: repository URL, "Apache-2.0", "QNX SDP 8.0" | "Trace. What broke, why, and what fixes it." |
+| **2:28–2:42** | The robot arm run `arm_ai_contract` in Studio (`trace serve -w examples/robot-arm`), or [`studio-robot-arm.png`](assets/studio-robot-arm.png). Show `control_core`'s log line (`mean=0.19ms`), then **Why it was late** | "And this is someone else's code: an open-source robot arm controller, unmodified. AI drafted the contract from its header. Its own log says point two milliseconds. Its client waits 22. Trace shows why: it was blocked on the network." |
+| **2:42–2:50** | End card: repository URL, "Apache-2.0", "QNX SDP 8.0" | "Trace. What broke, why, and what fixes it." |
 
-Running time with transitions: about 2:48.
+Running time with transitions: about 2:50.
 
 **Cut list if over 3:00:** shorten 0:12–0:28 to the two highlighted lines, then drop 2:16–2:28.
 

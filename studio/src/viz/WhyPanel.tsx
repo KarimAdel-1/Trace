@@ -25,9 +25,11 @@ export function WhyLanes({ why }: { why: Why }) {
   const { from_us: lo, to_us: hi, end_us: end, threads } = why.lanes;
   const x = (us: number) => left + ((us - lo) / (hi - lo)) * (width - left - 6);
   const bottom = threads.length * row + 6;
-  const marks: { us: number; label: string; anchor: 'middle' | 'end' }[] = [
-    { us: 0, label: narrow ? 'sent' : `${why.client} sends`, anchor: 'middle' },
-    ...(why.deadline_us !== null && why.deadline_us < hi ? [{ us: why.deadline_us, label: narrow ? 'deadline' : `deadline ${fmtUs(why.deadline_us)}`, anchor: 'middle' as const }] : []),
+  // A deadline close to the start would print over the first label, so the two lean apart.
+  const close = why.deadline_us !== null && x(why.deadline_us) - x(0) < 130;
+  const marks: { us: number; label: string; anchor: 'start' | 'middle' | 'end' }[] = [
+    { us: 0, label: narrow ? 'sent' : `${why.client} sends`, anchor: close ? 'end' : 'middle' },
+    ...(why.deadline_us !== null && why.deadline_us < hi ? [{ us: why.deadline_us, label: narrow ? 'deadline' : `deadline ${fmtUs(why.deadline_us)}`, anchor: close ? 'start' as const : 'middle' as const }] : []),
     { us: end, label: narrow ? 'back' : `${why.client} continues, ${fmtUs(end)}`, anchor: narrow ? 'middle' : 'end' },
   ];
   return (
@@ -36,7 +38,7 @@ export function WhyLanes({ why }: { why: Why }) {
         {threads.map((t, i) => {
           const y = i * row + 4;
           const n = new Map<number, number>();
-          for (const s of t.segments) n.set(s.priority, (n.get(s.priority) ?? 0) + s.to_us - s.from_us);
+          for (const s of t.segments) if (s.state !== 'blocked') n.set(s.priority, (n.get(s.priority) ?? 0) + s.to_us - s.from_us);
           const prio = [...n].sort((a, b) => b[1] - a[1])[0]?.[0];
           const color = laneColor(t.process, t.role);
           return (
@@ -45,7 +47,14 @@ export function WhyLanes({ why }: { why: Why }) {
               <text x={left - 10} y={y + bar / 2 + 4} textAnchor="end" className="why-name">
                 {t.process}<tspan className="why-prio"> {prio ?? ''}</tspan>
               </text>
-              {t.segments.map((s, k) => (
+              {t.segments.map((s, k) => s.state === 'blocked' ? (
+                <g key={k} onPointerEnter={() => setTip({ x: x((s.from_us + s.to_us) / 2), text: `${t.process} (${t.thread}) blocked, waiting ${s.what} for ${fmtUs(s.to_us - s.from_us)}` })}>
+                  <rect x={x(s.from_us)} width={Math.max(0.8, x(s.to_us) - x(s.from_us))} y={y} height={bar} rx={2} className="why-blocked" />
+                  {x(s.to_us) - x(s.from_us) > 60 + 7 * (s.what ?? '').length && (
+                    <text x={x((s.from_us + s.to_us) / 2)} y={y + bar / 2 + 4} textAnchor="middle" className="why-mark">waiting {s.what}</text>
+                  )}
+                </g>
+              ) : (
                 <rect key={k} x={x(s.from_us)} width={Math.max(0.8, x(s.to_us) - x(s.from_us))}
                   y={s.state === 'running' ? y : y + bar / 2 - 3} height={s.state === 'running' ? bar : 6} rx={1.5}
                   fill={color} opacity={s.state === 'running' ? 1 : 0.42}
@@ -58,7 +67,7 @@ export function WhyLanes({ why }: { why: Why }) {
           <g key={m.label}>
             <line x1={x(m.us)} x2={x(m.us)} y1={0} y2={bottom} stroke="var(--text-2)" strokeWidth={m.label.startsWith('deadline') ? 1.5 : 1}
               strokeDasharray={m.label.startsWith('deadline') ? '6 4' : undefined} />
-            <text x={m.anchor === 'end' ? Math.min(x(m.us) + 60, width - 6) : x(m.us)} y={bottom + 14} textAnchor={m.anchor} className="why-mark">{m.label}</text>
+            <text x={m.us === end && m.anchor === 'end' ? Math.min(x(m.us) + 60, width - 6) : x(m.us)} y={bottom + 14} textAnchor={m.anchor} className="why-mark">{m.label}</text>
           </g>
         ))}
       </svg>
@@ -68,6 +77,7 @@ export function WhyLanes({ why }: { why: Why }) {
         <span><i style={{ background: 'var(--series-2)' }} />other threads</span>
         <span><i style={{ background: 'var(--text-4)' }} />Trace itself</span>
         <span><i className="thin" />thin: ready, waiting for the CPU</span>
+        {threads.some((t) => t.segments.some((s) => s.state === 'blocked')) && <span><i className="dashed" />dashed: blocked, waiting for something else</span>}
       </div>
     </div>
   );
@@ -79,6 +89,7 @@ export function WhyFacts({ why }: { why: Why }) {
     <p className="why-facts">
       {why.server} ran for <b>{fmtUs(why.server_ran_us)}</b> and waited for the CPU for <b>{fmtUs(why.ready_us)}</b>
       {why.own_us > 0 && <>, of which Trace's own load was <b>{fmtUs(why.own_us)}</b></>}.
+      {why.verdict === 'blocked' && why.waits.length > 0 && <> It waited {why.waits[0].what} for <b>{fmtUs(why.waits[0].us)}</b>.</>}
       {' '}The kernel trace and Trace agree on the delay: <b>{(why.kernel_us / 1000).toFixed(3)} ms</b> and <b>{(why.trace_us / 1000).toFixed(3)} ms</b>.
     </p>
   );

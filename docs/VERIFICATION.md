@@ -46,6 +46,28 @@ Output for two runs: [`evidence/qnx-why-2026-12-12.txt`](evidence/qnx-why-2026-1
 - **Trace's own load is part of the wait.** `trace-agent` took 1.0 to 1.9 ms of the late replies in that file, on this
   emulated CPU. All three would still have missed its deadline without it.
 
+### Code we did not write: a robot arm controller
+
+Two unmodified programs from [agarnung/qnx-robot-arm-control](https://github.com/agarnung/qnx-robot-arm-control) at commit `406a317`, 5 runs of
+10 s per scenario. One entry per run: [`evidence/qnx-robot-arm-2026-12-12.txt`](evidence/qnx-robot-arm-2026-12-12.txt). What each
+scenario does is in the [example's README](../examples/robot-arm/README.md).
+
+| Scenario | Passed | Late replies (limit 2 ms, ours) | Cause found by `trace why` |
+|---|---|---|---|
+| `arm_nominal` | 5 of 5 | 0 of 960 | |
+| `arm_loaded` | 4 of 5 | 1 of 4,333 | The load process, still starting at priority 10 |
+| `arm_telemetry` | 0 of 5 | 602 of 726 | `control_core` blocked on `io-sock` in 596 |
+| `arm_telemetry_short_wait` | 0 of 5 | 678 of 905 | `control_core` blocked on `io-sock` in 671 |
+| `arm_ai_contract` | 0 of 5 | 606 of 733 | `control_core` blocked on `io-sock` in 601 |
+
+Getting there needed four fixes in Trace, because our own demo had never exercised them:
+
+- The message type was assumed to be the first two bytes. This project puts a magic number and a version first, so contracts now
+  have `type_offset`.
+- A request and a reply could not share a type number. Now they can.
+- `trace why` said only that a blocked server was "waiting for something else". It now names the process.
+- The host accepted a contract that the target rejected, when an unused reply had stub values. The compiler now leaves those out.
+
 ## Earlier repeated runs, 2026-12-12 (PC clock)
 
 These runs used 2 virtual CPUs and guest time that follows the PC's clock, which is what `run-qemu.ps1 -HostClock` does now.
@@ -123,7 +145,9 @@ emulator jitter, not a priority effect.
   We then added the kernel schedule and the other components' priorities. The next two explanations, one for the inversion and
   one for the over-correction, both named the true cause, and no citation had to be dropped. The draft
   compiled on the first attempt with one warning, but placed the message type at offset 0 when the header
-  has it at offset 6. The automated tests use a fake client.
+  has it at offset 6. We then added `type_offset` to the contract format and to the instructions. On 2026-12-13 a new draft from the
+  robot arm project's header put the type at offset 6, compiled on the first attempt with three warnings, and ran unedited on QNX
+  (`arm_ai_contract` above). The automated tests use a fake client.
 - **Not yet done:** any run on a Raspberry Pi 5 (aarch64le is build-only), and opening a `.kev` in the
   System Profiler GUI. Limitations are listed in [`target/README.md`](../target/README.md).
 - **Simulated output is labelled.** Events carry `"simulated": true`; Studio shows a banner;

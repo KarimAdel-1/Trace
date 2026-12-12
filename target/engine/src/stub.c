@@ -2,7 +2,7 @@
  * stub.c - build the reply a stub server sends on behalf of a missing component.
  *
  * Reply layout comes from the contract's rmsg. Values, in increasing priority:
- *   1. zero bytes, with the 16-bit reply type at offset 0;
+ *   1. zero bytes, with the 16-bit reply type at the service's type offset;
  *   2. a contract-valid default for constrained fields that have no stub line
  *      (eq value, else first oneof value, else range lower bound when 0 is out of range),
  *      so a stub never trips the checker on its own replies;
@@ -54,10 +54,12 @@ int trc_contracts_build_stub_reply(const trc_contracts *c, size_t service_idx,
 
     if (msg_id_out != NULL)
         msg_id_out[0] = '\0';
-    if (c == NULL || service_idx >= c->nsvc || rq == NULL || request_len < 2)
+    if (c == NULL || service_idx >= c->nsvc || rq == NULL)
         return -1;
     s = c->svc[service_idx];
-    type = (uint16_t)(rq[0] | (rq[1] << 8));
+    if (!kservice_has_type(s, request_len))
+        return -1;
+    type = kservice_read_type(s, rq, request_len);
     mi = kservice_find_type(s, type, 0);
     if (mi < 0)
         return -1;
@@ -81,8 +83,8 @@ int trc_contracts_build_stub_reply(const trc_contracts *c, size_t service_idx,
         return -1;
 
     memset(out, 0, (size_t)size);
-    out[0] = (unsigned char)(r->type & 0xffu);
-    out[1] = (unsigned char)(r->type >> 8);
+    out[s->type_at] = (unsigned char)(r->type & 0xffu);
+    out[s->type_at + 1] = (unsigned char)(r->type >> 8);
 
     for (i = 0; i < r->nfields; i++) {
         const kfield *f = &r->fields[i];

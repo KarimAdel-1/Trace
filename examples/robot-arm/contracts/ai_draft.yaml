@@ -1,0 +1,137 @@
+# Drafted by an OpenAI model (gpt-6.2-sol) on 2026-12-13 from control_core/include/protocol.h and one
+# sentence: "Every motion command must be answered within 2 ms." Nothing below this comment was edited.
+contract: vcr_control_core
+version: 1
+service: vcr_control_core
+type_offset: 6
+description: Synchronous vision-to-control_core command and status interface
+messages:
+  - id: VCR_CMD_MOTION
+    type: 1
+    size: 108
+    reply: VCR_STATUS_ACK
+    reply_within_us: 2000
+    fields:
+      - {name: magic, offset: 0, type: u32, eq: 0x56435243}
+      - {name: version, offset: 4, type: u16, eq: 1}
+      - {name: seq, offset: 8, type: u32, monotonic: true}
+      - {name: t_send, offset: 12, type: f64}
+      - {name: mode, offset: 20, type: u8, oneof: [0, 1, 2]}
+      - {name: enable, offset: 21, type: u8}
+      - {name: dry_run, offset: 22, type: u8}
+      - {name: joints_0, offset: 24, type: f64}
+      - {name: joints_1, offset: 32, type: f64}
+      - {name: joints_2, offset: 40, type: f64}
+      - {name: joints_3, offset: 48, type: f64}
+      - {name: joints_4, offset: 56, type: f64}
+      - {name: joints_5, offset: 64, type: f64}
+      - {name: velocity, offset: 72, type: f64}
+      - {name: acceleration, offset: 80, type: f64}
+      - {name: servoj_t, offset: 88, type: f64}
+      - {name: servoj_lookahead, offset: 96, type: f64}
+      - {name: servoj_gain, offset: 104, type: u32}
+  - id: VCR_CMD_PING
+    type: 2
+    size: 108
+    reply: VCR_STATUS_ACK
+    fields:
+      - {name: magic, offset: 0, type: u32, eq: 0x56435243}
+      - {name: version, offset: 4, type: u16, eq: 1}
+      - {name: seq, offset: 8, type: u32, monotonic: true}
+      - {name: t_send, offset: 12, type: f64}
+  - id: VCR_CMD_SHUTDOWN
+    type: 3
+    size: 108
+    reply: VCR_STATUS_ACK
+    fields:
+      - {name: magic, offset: 0, type: u32, eq: 0x56435243}
+      - {name: version, offset: 4, type: u16, eq: 1}
+      - {name: seq, offset: 8, type: u32, monotonic: true}
+      - {name: t_send, offset: 12, type: f64}
+replies:
+  - id: VCR_STATUS_ACK
+    type: 1
+    size: 108
+    fields:
+      - {name: magic, offset: 0, type: u32, eq: 0x56435243}
+      - {name: version, offset: 4, type: u16, eq: 1}
+      - {name: seq, offset: 8, type: u32}
+      - {name: t_send_echo, offset: 12, type: f64}
+      - {name: t_core_recv, offset: 20, type: f64}
+      - {name: t_robot_sent, offset: 28, type: f64}
+      - {name: robot_connected, offset: 36, type: u8, oneof: [0, 1]}
+      - {name: ok, offset: 37, type: u8, oneof: [0, 1]}
+      - {name: telemetry_valid, offset: 38, type: u8, oneof: [0, 1]}
+      - {name: error_code, offset: 40, type: i32, oneof: [0, 1, 2, 3]}
+      - {name: q_actual_0, offset: 44, type: f64}
+      - {name: q_actual_1, offset: 52, type: f64}
+      - {name: q_actual_2, offset: 60, type: f64}
+      - {name: q_actual_3, offset: 68, type: f64}
+      - {name: q_actual_4, offset: 76, type: f64}
+      - {name: q_actual_5, offset: 84, type: f64}
+      - {name: robot_mode, offset: 92, type: i32}
+      - {name: safety_mode, offset: 96, type: i32}
+      - {name: loop_jitter_ns, offset: 100, type: i64}
+    stub:
+      magic: 0x56435243
+      version: 1
+      seq: "$request.seq"
+      t_send_echo: "$request.t_send"
+      t_core_recv: 0.0
+      t_robot_sent: 0.0
+      robot_connected: 0
+      ok: 1
+      telemetry_valid: 0
+      error_code: 0
+      q_actual_0: 0.0
+      q_actual_1: 0.0
+      q_actual_2: 0.0
+      q_actual_3: 0.0
+      q_actual_4: 0.0
+      q_actual_5: 0.0
+      robot_mode: 0
+      safety_mode: 0
+      loop_jitter_ns: 0
+  - id: VCR_STATUS_ERROR
+    type: 2
+    size: 108
+    fields:
+      - {name: magic, offset: 0, type: u32, eq: 0x56435243}
+      - {name: version, offset: 4, type: u16, eq: 1}
+      - {name: seq, offset: 8, type: u32}
+      - {name: t_send_echo, offset: 12, type: f64}
+      - {name: t_core_recv, offset: 20, type: f64}
+      - {name: t_robot_sent, offset: 28, type: f64}
+      - {name: robot_connected, offset: 36, type: u8, oneof: [0, 1]}
+      - {name: ok, offset: 37, type: u8, oneof: [0, 1]}
+      - {name: telemetry_valid, offset: 38, type: u8, oneof: [0, 1]}
+      - {name: error_code, offset: 40, type: i32, oneof: [0, 1, 2, 3]}
+      - {name: q_actual_0, offset: 44, type: f64}
+      - {name: q_actual_1, offset: 52, type: f64}
+      - {name: q_actual_2, offset: 60, type: f64}
+      - {name: q_actual_3, offset: 68, type: f64}
+      - {name: q_actual_4, offset: 76, type: f64}
+      - {name: q_actual_5, offset: 84, type: f64}
+      - {name: robot_mode, offset: 92, type: i32}
+      - {name: safety_mode, offset: 96, type: i32}
+      - {name: loop_jitter_ns, offset: 100, type: i64}
+    stub:
+      magic: 0x56435243
+      version: 1
+      seq: "$request.seq"
+      t_send_echo: "$request.t_send"
+      t_core_recv: 0.0
+      t_robot_sent: 0.0
+      robot_connected: 0
+      ok: 0
+      telemetry_valid: 0
+      error_code: 1
+      q_actual_0: 0.0
+      q_actual_1: 0.0
+      q_actual_2: 0.0
+      q_actual_3: 0.0
+      q_actual_4: 0.0
+      q_actual_5: 0.0
+      robot_mode: 0
+      safety_mode: 0
+      loop_jitter_ns: 0

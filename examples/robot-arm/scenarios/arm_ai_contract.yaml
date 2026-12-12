@@ -1,0 +1,11 @@
+scenario: arm_ai_contract
+description: "arm_telemetry checked against the contract the AI assist drafted from the C header, unedited."
+contracts: [vcr_control_core]
+duration_ms: 10000
+trace: true
+launch:
+  - {component: control_core, path: /proc/boot/control_core.qnx, args: ["--robot-ip", "10.0.2.2", "--with-telemetry", "--endpoint", "vcr/control_core"], priority: 10}
+  - {component: bench_client, path: /proc/boot/bench_client.qnx, args: ["--endpoint", "vcr/control_core", "--rate-hz", "20", "--count", "100000"], priority: 10}
+expect:
+  - {no_violation: "*"}
+  - {max_latency_us: 2000, message: VCR_CMD_MOTION}

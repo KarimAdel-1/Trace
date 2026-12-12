@@ -66,7 +66,7 @@ It starts with a file that states how the processes should talk:
 |---|---|
 | **Contracts** | Message types, byte layouts, value ranges, reply deadlines, sender priority, pulse timing and legal message order, in YAML, with line-numbered errors |
 | **No code changes** | A preloaded library records the traffic of unmodified binaries. There is no proxy in the message path |
-| **The cause of a late reply** | Trace reads the QNX kernel trace itself and names the thread that had the CPU, its priority, and where that priority came from |
+| **The cause of a late reply** | Trace reads the QNX kernel trace itself and names the thread that had the CPU and its priority, or the process that a blocked server was waiting for |
 | **A measured priority** | Trace runs the system at different priorities, checks every contract each time, and reports the range that works |
 | **Deterministic verdicts** | 16 rules checked by a portable C99 engine on the target. Each violation cites the events that prove it |
 | **Stand-ins for missing parts** | Trace can serve a component that does not exist yet, replying as its contract says |
@@ -140,6 +140,26 @@ These are QNX 8.0.0 runs in QEMU, 5 seconds each. The scheduling is real QNX beh
 milliseconds are emulated and are not hardware measurements. Full results are in the
 [verification log](docs/VERIFICATION.md).
 
+## On code we did not write
+
+We also ran Trace on an [open-source QNX robot arm controller](https://github.com/agarnung/qnx-robot-arm-control), with its
+binaries unmodified. An OpenAI model drafted the contract from the project's C header and one sentence, "Every motion
+command must be answered within 2 ms." The draft compiled on the first attempt, and we ran it unedited.
+
+![Trace Studio showing that control_core waited 21.91 ms for io-sock](docs/assets/studio-robot-arm.png)
+
+| | Time per motion command |
+|---|---|
+| What the controller's own log reports | 0.19 ms |
+| How long its client waits for the reply | **22 ms** |
+
+The controller stops its clock before it reads telemetry, and answers after. Trace found the wait in the kernel trace: `control_core`
+was blocked on `io-sock`, the QNX network stack, in 601 of 606 late replies. We then cut the project's 20 ms telemetry
+timeout to 1 ms. Replies still took 4.3 ms, so a shorter timeout alone does not meet the limit.
+
+The project documents that timeout, and the 2 ms limit is ours, so this is a trade-off made visible and not a bug report.
+[Results and steps to repeat it](examples/robot-arm/README.md).
+
 ## How it works
 
 ```mermaid
@@ -162,8 +182,8 @@ flowchart LR
    its timestamp, priority and payload.
 3. **Check.** `trace-agent` runs the records through the contract checker on the target and streams
    the evidence to your PC.
-4. **Explain.** For a late reply, Trace finds the same request in the kernel trace and adds up which
-   threads ran while the server was ready and waiting.
+4. **Explain.** For a late reply, Trace finds the same request in the kernel trace. It adds up which
+   threads ran while the server was ready, and what the server waited for while it was blocked.
 5. **Tune.** Trace repeats the scenario at other priorities and searches for the edges of the safe range.
 6. **Keep.** Every run is stored. A failure can be replayed, reported, or saved as a regression test.
 
@@ -197,6 +217,9 @@ binaries over SSH. The [setup guide](docs/QNX_SETUP.md) covers both routes from 
 | Host | Python 3.10 or newer on Windows, Linux or macOS |
 | Studio development only | Node 18 or newer. The built UI is included |
 
+To test your own programs, put them in the image with `build-image.ps1 -Add`. [Section 4.5 of the setup
+guide](docs/QNX_SETUP.md#45-test-your-own-programs) shows how.
+
 ## Optional AI assist
 
 Trace has no autonomous AI agents. It has two optional helpers that call an OpenAI model when you ask:
@@ -214,7 +237,7 @@ root. Design details are in the [AI notes](host/trace_qnx/ai/README.md).
 ## Tests
 
 ```sh
-cd host && python -m pytest -q             # 398 tests
+cd host && python -m pytest -q             # 406 tests
 sh target/engine/host_test.sh              # C engine: strict warnings, UBSan, fuzzing
 sh .github/scripts/target_checks.sh        # QNX sources and agent unit tests, no SDP needed
 cd studio && npm ci && npm run build       # type-check and build Studio
@@ -231,6 +254,7 @@ traffic to the C engine and to the simulator and requires the same result from b
 | [`host/`](host) | Python package `trace_qnx`: CLI, compilers, evidence store, server, simulator |
 | [`studio/`](studio) | Trace Studio source (React, TypeScript) |
 | [`examples/brake-by-wire/`](examples/brake-by-wire) | Demo contracts, scenarios and a regression |
+| [`examples/robot-arm/`](examples/robot-arm) | Contracts and scenarios for a third-party project |
 | [`docs/`](docs) | [Architecture](docs/ARCHITECTURE.md) · [Formats and protocol](docs/PROTOCOL.md) · [QNX setup](docs/QNX_SETUP.md) · [Verification](docs/VERIFICATION.md) · [Judging guide](docs/JUDGING.md) |
 
 ## Limits
@@ -239,7 +263,9 @@ traffic to the C engine and to the simulator and requires the same result from b
 - Recording costs CPU time. On the emulated target, Trace's own agent took 1 to 2 ms of each late reply.
   `trace why` reports that share, so you can see whether it changed the outcome.
 - `trace tune` varies one component at a time, and its answer holds for the load in that scenario.
-- `trace why` explains late replies. It does not explain other violations.
+- `trace why` explains late replies. It does not explain other violations. For a blocked server it names the process it
+  waited for, not what that process was doing.
+- A contract names one reply type per request, so it cannot yet describe a service that answers with a separate error message.
 - Kernel traces were checked with `traceprinter`, not yet in the System Profiler window.
 - Trace is an engineering tool. It is not safety-certified, and its output is not evidence of
   compliance with ISO 26262, IEC 61508 or any other standard.

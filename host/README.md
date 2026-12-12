@@ -60,7 +60,7 @@ CLI's scope.
 | `trace run <scenario> [-t sim\|host:port] [--run-id ID] [-v]` | Runs a scenario with a live console: lifecycle, marks, faults and the first violations of each rule as they happen, plus a progress line. Ctrl-C stops the run cleanly (the agent sends `run_end`). | 0 pass, 1 fail, 2 error |
 | `trace runs [-n N]` | Recorded runs, newest first. | 0 |
 | `trace show <run> [-n N] [--all]` | Verdict with evidence seqs, violations grouped by rule, reply-latency percentiles vs deadline. `<run>` is an id, a unique prefix or `latest`. | 0 |
-| `trace why <run> [seq]` | Names the thread that had the CPU while a reply was late, from the run's kernel trace. Without `seq`, one example per cause. Needs a run on QNX with `trace: true`. | 0, 2 if it cannot answer |
+| `trace why <run> [seq]` | Names the thread that had the CPU while a reply was late, or the process a blocked server waited for, from the run's kernel trace. Without `seq`, one example per cause. Needs a run on QNX with `trace: true`. | 0, 2 if it cannot answer |
 | `trace tune <scenario> [--vary COMPONENT[:FLAG]] [-t sim\|host:port] [--from N] [--to N] [--repeat N] [--save]` | Runs the scenario at different priorities of one component and reports the range that meets every contract. | 0 found, 1 no safe priority, 2 error |
 | `trace report <run> [-o FILE] [--open]` | Writes the HTML report (default `<ws>/.trace/reports/<run>.html`). | 0 |
 | `trace regress <run> [--name NAME]` | Writes `<ws>/regressions/<name>.yaml` from a failing run. | 0, 1 if nothing to regress |

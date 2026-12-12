@@ -550,7 +550,9 @@ static long traced_send(send_call *c, const shim_conn *cn)
     uint64_t t0 = trc_mono_ns();
     int32_t prio = current_prio();
     size_t total = c->s_iov ? iov_total(c->siov, c->sparts) : c->sbytes;
-    unsigned char head[2] = { 0, 0 };
+    unsigned char head[TRC_TYPE_HEAD] = { 0 };
+    uint32_t type_at = trc_faults_type_at(g.faults, cn->service);
+    size_t nhead = 0;
     trc_fault_plan plan;
     unsigned char *linear = NULL;
     uint64_t corr = next_corr();
@@ -559,11 +561,14 @@ static long traced_send(send_call *c, const shim_conn *cn)
     int err, i;
 
     if (c->s_iov)
-        iov_gather(c->siov, c->sparts, head, sizeof head);
-    else if (c->smsg != NULL && c->sbytes >= 2)
-        memcpy(head, c->smsg, 2);
+        nhead = iov_gather(c->siov, c->sparts, head, sizeof head);
+    else if (c->smsg != NULL) {
+        nhead = c->sbytes < sizeof head ? c->sbytes : sizeof head;
+        memcpy(head, c->smsg, nhead);
+    }
 
-    trc_faults_plan(g.faults, cn->service, 0, trc_read_u16le(head), t0, &plan);
+    trc_faults_plan(g.faults, cn->service, 0,
+                    nhead >= (size_t)type_at + 2 ? trc_read_u16le(head + type_at) : 0, t0, &plan);
     if (plan.napplied > 0)
         emit_fault_records(&plan, cn->service, corr, t0);
 
@@ -1225,6 +1230,9 @@ static int map_faults(void)
         return -1;
     if (!trc_faults_valid((const trc_fault_table *)p)) {
         munmap(p, TRC_FAULTS_BYTES);
+        g.debug = 1;                             /* never record nothing without saying why */
+        shim_debug("trace-agent and libtrace-shim.so are from different builds; "
+                   "nothing is recorded. Rebuild and deploy both.");
         return -1;
     }
     g.faults = (trc_fault_table *)p;

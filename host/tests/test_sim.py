@@ -573,8 +573,8 @@ def test_kct_parser_matches_the_engine_value_model():
      "line 4: field X.v (u32 at offset 0) extends past the maximum size of X (2 bytes)"),
     ("kct 1\nservice a b\nmsg X type 0x10 size 2 2 reply Y\nend\n",
      "line 3: msg X: reply 'Y' is not declared in service a"),
-    ("kct 1\r\nservice a b\r\nmsg X type 0x10 size 2 2\r\nrmsg Y type 0x10 size 2 2\r\nend\r\n",
-     "line 4: rmsg Y: type 0x0010 is already used by X (line 3)"),
+    ("kct 1\r\nservice a b\r\nmsg X type 0x10 size 2 2\r\nmsg Y type 0x10 size 2 2\r\nend\r\n",
+     "line 4: msg Y: type 0x0010 is already used by X (line 3)"),
 ])
 def test_kct_parser_rejects_bad_text(text, error):
     with pytest.raises(KctError) as exc:

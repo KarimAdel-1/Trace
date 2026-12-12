@@ -1,6 +1,6 @@
 # Baseline: the three components, no extra load. Every contract holds.
-# fusion runs at 22: the "pf purge" thread of QNX's io-sock runs at 21 and now and then needs about
-# 9 ms, which made a brake reply late when fusion ran at 20. trace why found that thread.
+# fusion runs at 22: the "pf purge" thread of QNX's io-sock runs at 21 and now and then needs up to
+# 9 ms. trace why caught it delaying a brake reply in priority_inversion, so fusion stays above it here.
 scenario: nominal
 description: All components real, no load; every message meets its contract
 contracts: [radar_fusion, brake_ctrl]

@@ -68,7 +68,7 @@ replies:
 
 @pytest.mark.parametrize("mutation, level, needle", [
     (("offset: 4, type: u32", "offset: 6, type: u32"), "error", "outside"),
-    (("type: 0x3081", "type: 0x3001"), "error", "duplicate"),
+    (("replies:\n", "  - {id: PING2, type: 0x3001, size: 8}\nreplies:\n"), "error", "duplicate type"),
     (("reply: PONG", "reply: NOPE"), "error", "NOPE"),
     (("type: 0x3001", "type: 0x0100"), "warning", "_IO_"),
     (("    reply_within_us: 1000\n", ""), "warning", "reply_within_us"),

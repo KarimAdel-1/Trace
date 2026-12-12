@@ -171,7 +171,7 @@ card and QEMU user-mode networking that forwards host `127.0.0.1:<Port>` to the 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-HostClock` | off | Let guest time follow the PC's clock instead of counting instructions (see 4.5) |
+| `-HostClock` | off | Let guest time follow the PC's clock instead of counting instructions (see 4.6) |
 | `-Cpus` | 1 | Virtual CPUs; 2 with `-HostClock` |
 | `-Port` | 7878 | Host port forwarded to the agent |
 | `-MemoryMB` | 1024 | Guest RAM. Traces are written to `/dev/shmem` (RAM), about 40 MB per 5 s run |
@@ -201,7 +201,27 @@ $env:TRACE_TARGETS = "127.0.0.1:7878"; trace serve --open
 Section 9 describes the expected results and section 10 the kernel trace; sections 5 to 8 are only
 needed for the other routes.
 
-### 4.5 Notes on timing under QEMU
+### 4.5 Test your own programs
+
+Build your programs for x86_64 with `qcc`, then put them in the image:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\target\qemu\build-image.ps1 -Add C:\work\my_server,C:\work\my_client
+```
+
+Stop QEMU first: it keeps the image file open. Each program appears in `/proc/boot` under its file name, so a scenario launches it like this:
+
+```yaml
+launch:
+  - {component: my_server, path: /proc/boot/my_server, args: [], priority: 20}
+```
+
+The programs need no changes, but they must be linked dynamically, which is what `qcc` does by default. If your messages start with a
+header before their type, set `type_offset` in the contract ([format](PROTOCOL.md)).
+[`examples/robot-arm`](../examples/robot-arm/README.md) does all of this with a project we did not write.
+
+### 4.6 Notes on timing under QEMU
 
 - QEMU runs this image in **software emulation (TCG)**. Latencies are emulated: the runs show how
   the real QNX kernel schedules the components, but absolute numbers are not hardware numbers.

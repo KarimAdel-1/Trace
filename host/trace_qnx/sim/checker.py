@@ -245,7 +245,13 @@ def _elapsed(t_from: int, t_to: int) -> int:
     return min(max(t_to - t_from, 0), INT64_MAX)
 
 
-def _read_type(data: bytes) -> int:
+def _has_type(svc: ServiceDef | None, data: bytes) -> bool:
+    return svc.has_type(data) if svc is not None else len(data) >= 2
+
+
+def _read_type(svc: ServiceDef | None, data: bytes) -> int:
+    if svc is not None:
+        return svc.read_type(data)
     return struct.unpack_from("<H", data, 0)[0] if len(data) >= 2 else 0
 
 
@@ -416,8 +422,8 @@ class Checker:
     def _observe_send(self, o: Observation) -> None:
         data = o.data
         svc = self.contracts.service(o.service)
-        mtype = _read_type(data)
-        m = svc.request_by_type(mtype) if (svc is not None and len(data) >= 2) else None
+        mtype = _read_type(svc, data)
+        m = svc.request_by_type(mtype) if (svc is not None and _has_type(svc, data)) else None
         decoded, values = self._decoded(m, data)
         self.stats.msgs += 1
         e = self._base("msg", o.t_ns, {
@@ -438,7 +444,7 @@ class Checker:
         if svc is None:
             return
         declared = f"a message type declared in contract {svc.contract_id}"
-        if len(data) < 2:
+        if not _has_type(svc, data):
             self._violation(
                 "unknown_type", o.t_ns, svc.name, "?", expected=declared,
                 observed=f"{len(data)}-byte message",
@@ -525,9 +531,9 @@ class Checker:
         late_after_no_reply = pe is not None and pe.no_reply_seq != 0
         svc = pe.service if (pe is not None and pe.service is not None) else \
             self.contracts.service(o.service)
-        rtype = 0 if failed else _read_type(data)
+        rtype = 0 if failed else _read_type(svc, data)
         req = pe.msg if (pe is not None and svc is not None) else None
-        got = svc.reply_by_type(rtype) if (svc is not None and not failed and len(data) >= 2) else None
+        got = svc.reply_by_type(rtype) if (svc is not None and not failed and _has_type(svc, data)) else None
         latency = _elapsed(pe.t_send, o.t_ns) if pe is not None else None
         decoded, values = self._decoded(got, data)
         self.stats.replies += 1
@@ -553,8 +559,8 @@ class Checker:
 
         if req.reply:
             want = svc.messages[req.reply]
-            if len(data) < 2 or rtype != want.type:
-                if len(data) < 2:
+            if not _has_type(svc, data) or rtype != want.type:
+                if not _has_type(svc, data):
                     observed = f"{len(data)}-byte reply"
                     message = f"Reply to {req.id} is {len(data)} bytes; contract expects {want.id}"
                 else:

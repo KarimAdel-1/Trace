@@ -1,0 +1,130 @@
+Trace on a project we did not write: github.com/agarnung/qnx-robot-arm-control (MIT), commit 406a317.
+control_core and bench_client are unmodified and built with the project's own Makefile (QNX SDP 8.0, x86_64).
+QNX 8.0.0 in QEMU 11.1, 1 virtual CPU, instruction-counted time, 10 s per run. Times in run ids are UTC.
+The timings are emulated. The 2 ms limit is ours; the project does not state one.
+"its own log" is the line control_core prints when it exits: command sent by the client to robot command written.
+
+
+arm_nominal
+  arm_nominal-20261212-231329-3f8b  PASS  replies 192  late 0  median 0.020 ms  worst 0.083 ms
+      its own log: [control_core] n=192  min=0.013ms  mean=0.013ms  max=0.014ms  stddev(jitter)=0.000ms
+  arm_nominal-20261212-231336-3325  PASS  replies 192  late 0  median 0.020 ms  worst 0.055 ms
+      its own log: [control_core] n=192  min=0.013ms  mean=0.013ms  max=0.014ms  stddev(jitter)=0.000ms
+  arm_nominal-20261212-231343-1936  PASS  replies 192  late 0  median 0.020 ms  worst 0.082 ms
+      its own log: [control_core] n=192  min=0.013ms  mean=0.013ms  max=0.014ms  stddev(jitter)=0.000ms
+  arm_nominal-20261212-231349-36dd  PASS  replies 192  late 0  median 0.020 ms  worst 0.081 ms
+      its own log: [control_core] n=192  min=0.013ms  mean=0.013ms  max=0.014ms  stddev(jitter)=0.000ms
+  arm_nominal-20261212-231356-d1be  PASS  replies 192  late 0  median 0.020 ms  worst 0.083 ms
+      its own log: [control_core] n=192  min=0.013ms  mean=0.013ms  max=0.014ms  stddev(jitter)=0.000ms
+
+arm_loaded
+  arm_loaded-20261212-231402-9e13  FAIL  replies 866  late 1  median 0.020 ms  worst 2.111 ms
+      1x preempted cpu_hog, median 1308.4 us
+      its own log: [control_core] n=866  min=0.013ms  mean=0.015ms  max=2.031ms  stddev(jitter)=0.069ms
+  arm_loaded-20261212-231414-ee45  PASS  replies 867  late 0  median 0.020 ms  worst 0.164 ms
+      its own log: [control_core] n=867  min=0.013ms  mean=0.013ms  max=0.030ms  stddev(jitter)=0.001ms
+  arm_loaded-20261212-231426-8df1  PASS  replies 867  late 0  median 0.020 ms  worst 0.100 ms
+      its own log: [control_core] n=867  min=0.013ms  mean=0.013ms  max=0.030ms  stddev(jitter)=0.001ms
+  arm_loaded-20261212-231439-cd61  PASS  replies 867  late 0  median 0.020 ms  worst 0.083 ms
+      its own log: [control_core] n=867  min=0.013ms  mean=0.013ms  max=0.015ms  stddev(jitter)=0.000ms
+  arm_loaded-20261212-231452-0ed1  PASS  replies 866  late 0  median 0.020 ms  worst 0.104 ms
+      its own log: [control_core] n=866  min=0.013ms  mean=0.013ms  max=0.030ms  stddev(jitter)=0.001ms
+
+arm_telemetry
+  arm_telemetry-20261212-231504-beae  FAIL  replies 145  late 118  median 22.041 ms  worst 26.263 ms
+      117x blocked io-sock, median 21902.3 us
+      1x preempted trace-agent, median 2009.5 us
+      its own log: [control_core] n=146  min=0.144ms  mean=0.189ms  max=4.367ms  stddev(jitter)=0.347ms
+  arm_telemetry-20261212-231511-f1a0  FAIL  replies 145  late 123  median 22.041 ms  worst 24.383 ms
+      122x blocked io-sock, median 21905.4 us
+      1x preempted trace-agent, median 1937.6 us
+      its own log: [control_core] n=145  min=0.141ms  mean=0.192ms  max=4.908ms  stddev(jitter)=0.393ms
+  arm_telemetry-20261212-231517-8f7a  FAIL  replies 146  late 119  median 22.054 ms  worst 26.251 ms
+      118x blocked io-sock, median 21916.3 us
+      1x preempted trace-agent, median 2160.1 us
+      its own log: [control_core] n=146  min=0.141ms  mean=0.186ms  max=4.413ms  stddev(jitter)=0.351ms
+  arm_telemetry-20261212-231523-a62b  FAIL  replies 145  late 121  median 22.041 ms  worst 29.104 ms
+      119x blocked io-sock, median 21895.7 us
+      1x preempted pipe, median 608.3 us
+      1x preempted io-sock, median 9233.8 us
+      its own log: [control_core] n=145  min=0.141ms  mean=0.189ms  max=4.746ms  stddev(jitter)=0.380ms
+  arm_telemetry-20261212-231530-a874  FAIL  replies 145  late 121  median 22.041 ms  worst 25.315 ms
+      120x blocked io-sock, median 21900.3 us
+      1x preempted trace-agent, median 2166.5 us
+      its own log: [control_core] n=146  min=0.141ms  mean=0.191ms  max=4.981ms  stddev(jitter)=0.398ms
+
+arm_telemetry_short_wait
+  arm_telemetry_short-20261212-231537-a117  FAIL  replies 181  late 134  median 4.292 ms  worst 6.087 ms
+      133x blocked io-sock, median 4087.7 us
+      1x preempted trace-agent, median 2119.8 us
+      its own log: [control_core] n=181  min=0.143ms  mean=0.185ms  max=4.975ms  stddev(jitter)=0.358ms
+  arm_telemetry_short-20261212-231544-4e8e  FAIL  replies 181  late 137  median 4.252 ms  worst 5.244 ms
+      136x blocked io-sock, median 4063.4 us
+      1x preempted trace-agent, median 2061.5 us
+      its own log: [control_core] n=181  min=0.141ms  mean=0.183ms  max=4.871ms  stddev(jitter)=0.350ms
+  arm_telemetry_short-20261212-231551-173d  FAIL  replies 181  late 136  median 4.256 ms  worst 14.130 ms
+      133x blocked io-sock, median 4050.8 us
+      1x preempted trace-agent, median 2157.8 us
+      1x preempted io-sock, median 8379.8 us
+      1x blocked None, median 3785.0 us
+      its own log: [control_core] n=181  min=0.143ms  mean=0.182ms  max=4.941ms  stddev(jitter)=0.355ms
+  arm_telemetry_short-20261212-231558-8406  FAIL  replies 181  late 137  median 4.250 ms  worst 5.203 ms
+      136x blocked io-sock, median 4040.9 us
+      1x preempted trace-agent, median 1997.4 us
+      its own log: [control_core] n=181  min=0.143ms  mean=0.186ms  max=4.968ms  stddev(jitter)=0.357ms
+  arm_telemetry_short-20261212-231604-f9d5  FAIL  replies 181  late 134  median 4.250 ms  worst 5.360 ms
+      133x blocked io-sock, median 4035.4 us
+      1x preempted trace-agent, median 2016.2 us
+      its own log: [control_core] n=181  min=0.143ms  mean=0.181ms  max=4.856ms  stddev(jitter)=0.349ms
+
+arm_ai_contract
+  arm_ai_contract-20261212-231903-6333  FAIL  replies 146  late 121  median 22.041 ms  worst 22.803 ms
+      120x blocked io-sock, median 21894.0 us
+      1x preempted trace-agent, median 1984.8 us
+      its own log: [control_core] n=146  min=0.142ms  mean=0.191ms  max=4.922ms  stddev(jitter)=0.393ms
+  arm_ai_contract-20261212-231910-8edf  FAIL  replies 146  late 130  median 22.041 ms  worst 25.327 ms
+      129x blocked io-sock, median 21904.4 us
+      1x preempted trace-agent, median 2150.0 us
+      its own log: [control_core] n=146  min=0.143ms  mean=0.192ms  max=4.859ms  stddev(jitter)=0.388ms
+  arm_ai_contract-20261212-231917-8908  FAIL  replies 146  late 124  median 22.041 ms  worst 26.386 ms
+      123x blocked io-sock, median 21889.4 us
+      1x preempted trace-agent, median 1898.7 us
+      its own log: [control_core] n=146  min=0.143ms  mean=0.190ms  max=4.922ms  stddev(jitter)=0.393ms
+  arm_ai_contract-20261212-231924-224f  FAIL  replies 147  late 117  median 22.041 ms  worst 26.325 ms
+      116x blocked io-sock, median 21893.2 us
+      1x preempted trace-agent, median 2117.6 us
+      its own log: [control_core] n=148  min=0.143ms  mean=0.194ms  max=4.966ms  stddev(jitter)=0.394ms
+  arm_ai_contract-20261212-231932-dd0a  FAIL  replies 148  late 114  median 22.040 ms  worst 26.087 ms
+      113x blocked io-sock, median 21905.8 us
+      1x preempted trace-agent, median 1966.0 us
+      its own log: [control_core] n=148  min=0.143ms  mean=0.184ms  max=4.226ms  stddev(jitter)=0.334ms
+
+
+----- trace why on the run with the contract drafted by AI -----
+Why arm_ai_contract-20261212-231932-dd0a
+
+  #17 VCR_CMD_MOTION from bench_client to control_core: 22.03 ms, deadline 2.00 ms
+  control_core waited 21.91 ms for a reply from io-sock (in 3 waits). In the 22.03 ms it ran for only 107 µs and waited for the CPU for 20 µs, so the time went to what it waited for, not to its own work.
+
+    bench_client     10                                                                  
+    control_core     10          ·················································       
+                   prio         ^ sent                                           ^ back in bench_client
+    █ running   ░ ready, waiting for the CPU   · control_core waiting for a reply from io-sock
+  control_core ran for 107 µs. Waiting for the CPU: 20 µs.
+  Kernel trace 22034 us, measured by Trace 22040 us
+  The same cause explains 113 late VCR_CMD_MOTION replies in this run.
+
+  #14 VCR_CMD_MOTION from bench_client to control_core: 4.72 ms, deadline 2.00 ms
+  trace-agent had the CPU at priority 50 for 1.97 ms, while control_core was ready to run at priority 10. control_core runs at 10 here because it inherits the priority of bench_client, which sent the request. That is Trace itself, so without Trace this reply would have been earlier.
+
+    bench_client     10  ░░░░░░░░                                                ░       
+    control_core     10  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░·░···░░█░░░░░        
+    trace-agent      50              █████████████████████          █          █         
+    pipe             10  ██████████ █░░░░░░░░░░░░░░░░░░░░░ ████████       █              
+    trace-agent      10  ░░░░░░░█░░░░                    ░░░░░░░░░░░░░░█░░░░██░░░░░      
+    io-sock          21          █                       █          ░██ ░  █ ██ █        
+    io-sock          21                                                 ██    ░░         
+                   prio         ^ sent                                           ^ back in bench_client
+    █ running   ░ ready, waiting for the CPU   · control_core waiting for a reply from io-sock
+  control_core ran for 301 µs. Waiting for the CPU: 3.66 ms, of which Trace's own agent 2.46 ms.
+  Kernel trace 4723 us, measured by Trace 4731 us

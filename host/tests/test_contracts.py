@@ -135,13 +135,31 @@ def test_f32_bound_survives_single_precision():
     assert struct.unpack("<f", struct.pack("<f", 9.81))[0] != 9.81  # why "as written" matters
 
 
+def test_type_offset_for_messages_that_start_with_a_header():
+    """Many projects put a magic number first, and number requests and replies separately."""
+    text = """contract: arm
+service: arm_ctrl
+type_offset: 6
+messages:
+  - {id: MOVE, type: 1, size: 12, reply: ACK, reply_within_us: 1000}
+replies:
+  - {id: ACK, type: 1, size: 12}
+"""
+    result = compile_yaml(text)
+    assert result.ok and not result.diagnostics          # no _IO_* warning: offset 0 is not the type
+    assert "service arm_ctrl arm type_at 6\n" in result.kct
+    short = compile_yaml(text.replace("type: 1, size: 12}", "type: 1, size: 7}"))
+    assert "size of 'ACK' (7) is smaller than the 2-byte type at offset 6" in [d.message for d in short.diagnostics]
+    assert not compile_yaml(text.replace("type_offset: 6", "type_offset: 63")).ok
+    assert "type_at" not in compile_yaml(GOOD).kct
+
+
 # ---------------------------------------------------------------------------- errors (PROTOCOL 1)
 
 @pytest.mark.parametrize("old, new, needle, line", [
     # duplicate ids (message vs reply) and duplicate types
     ("  - id: RESET\n", "  - id: PING\n", "duplicate id 'PING'", 15),
     ("    type: 0x3002\n", "    type: 0x3001\n", "duplicate type 0x3001", 16),
-    ("    type: 0x3081\n", "    type: 0x3002\n", "duplicate type 0x3002", 20),
     # field outside the message size
     ("{name: level, offset: 8, type: f32", "{name: level, offset: 10, type: f32", "outside 'PING'", 14),
     # overlapping fields
@@ -267,3 +285,19 @@ def test_example_contracts_match_architecture_section_5(example_ws):
     assert brake["replies"][0]["fields"][0]["oneof"] == [0, 1]
     assert brake["protocol"] == {"initial": "idle", "transitions": [
         {"from": "idle", "on": "BRAKE_INIT", "to": "armed"}, {"from": "armed", "on": "BRAKE_REQ", "to": "armed"}]}
+
+
+def test_a_reply_no_request_expects_still_gives_a_contract_the_engine_loads():
+    text = """contract: demo
+version: 1
+service: a/demo
+messages:
+  - {id: PING, type: 0x3001, size: 8, reply: PONG, reply_within_us: 1000, fields: [{name: seq, offset: 4, type: u32}]}
+replies:
+  - {id: PONG, type: 0x3081, size: 8, fields: [{name: seq, offset: 4, type: u32}], stub: {seq: "$request.seq"}}
+  - {id: FAILED, type: 0x3082, size: 8, fields: [{name: seq, offset: 4, type: u32}], stub: {seq: "$request.seq"}}
+"""
+    result = compile_yaml(text)
+    assert result.ok and any("FAILED" in d.message for d in result.diagnostics)
+    assert "stub PONG seq $req.seq" in result.kct
+    assert "rmsg FAILED" in result.kct and "stub FAILED" not in result.kct
