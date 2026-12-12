@@ -161,7 +161,7 @@ def test_parser_has_every_command():
     parser = build_parser()
     sub = next(a for a in parser._actions if a.dest == "command")
     assert set(sub.choices) == {"compile", "check", "run", "runs", "show", "report", "regress", "serve", "sim",
-                                "doctor"}
+                                "doctor", "tune", "why"}
     assert parser.parse_args(["run", "x"]).target == "sim"
     assert parser.parse_args(["sim"]).port == 7878 and parser.parse_args(["serve"]).port == 8787
 

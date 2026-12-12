@@ -1,19 +1,19 @@
 # Act 2 of the demo story: the "obvious" fix for priority_inversion overshoots.
-# fusion now sends BRAKE_REQ at priority 40. Priority inheritance runs brake_ctrl's 2.5 ms of
+# fusion now sends BRAKE_REQ at priority 40. Priority inheritance runs brake_ctrl's 2.2 ms of
 # actuator work at 40 -- above radar's priority (35). While brake_ctrl works, fusion's radar
 # handler (running at radar's 35) is preempted, so RADAR_ACK misses its 2 ms deadline.
 # The brake deadline is met, but the integration is still broken somewhere else -- which only
 # shows up because every interface has a contract.
 # Expected outcome: FAIL (timing.reply_within on RADAR_FRAME). Observed on QNX 8.0 / QEMU x86_64:
 # 22-41 late RADAR_ACKs per 5 s run (out of ~246), in every run so far.
-# brake_ctrl -w 2500: 2.5 ms of actuator work per BRAKE_REQ (2.5 ms slack to the 5 ms deadline).
+# brake_ctrl -w 2200: 2.2 ms of actuator work per BRAKE_REQ (2.8 ms slack to the 5 ms deadline).
 scenario: priority_overcorrected
 description: fusion at prio 40 fixes BRAKE_ACK but starves the prio-35 radar path
 contracts: [radar_fusion, brake_ctrl]
 duration_ms: 5000
 trace: true
 launch:
-  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: ["-w", "2500"], priority: 20}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: ["-w", "2200"], priority: 20}
   - {component: fusion,     path: /tmp/trace/fusion,     args: ["-p", "40"]}
   - {component: radar,      path: /tmp/trace/radar,      args: []}
   - {component: cpu_hog,    path: /tmp/trace/cpu_hog,    args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}

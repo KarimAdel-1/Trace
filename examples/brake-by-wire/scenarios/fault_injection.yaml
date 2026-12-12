@@ -7,8 +7,8 @@ contracts: [radar_fusion, brake_ctrl]
 duration_ms: 4000
 trace: true
 launch:
-  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: [], priority: 20}
-  - {component: fusion,     path: /tmp/trace/fusion,     args: []}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: ["-w", "2200"], priority: 20}
+  - {component: fusion,     path: /tmp/trace/fusion,     args: ["-p", "22"]}
   - {component: radar,      path: /tmp/trace/radar,      args: []}
 stubs: []
 faults:

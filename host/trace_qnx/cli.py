@@ -3,6 +3,7 @@
     trace compile <yaml...>        compile contracts/scenarios to KCT/KST, print diagnostics
     trace check                    compile everything in the workspace
     trace run <scenario>           run on the simulator or a target, live console, exit 0/1
+    trace tune <scenario>          find the priority that meets every contract
     trace runs | show | report | regress
     trace serve                    Trace Studio + HTTP API
     trace sim                      standalone simulator speaking the agent protocol
@@ -541,6 +542,108 @@ def cmd_run(args, style: Style) -> int:
     return EXIT_OK if verdict.get("passed") else EXIT_FAIL
 
 
+# ---------------------------------------------------------------------------- tune
+
+def _print_map(style: Style, tune: dict) -> None:
+    band = tune["band"]
+    known = {k["priority"]: k["components"] for k in tune["known"]}
+    look = {"safe": ("ok", "green"), "broken": ("fail", "red"), "mixed": ("warn", "yellow"),
+            "invalid": ("warn", "grey")}
+    _out(style(f"\n  {tune['component']} priority   result        worst reply, % of its deadline", "bold"))
+    for p in tune["points"]:
+        sym, colour = look[p["status"]]
+        good = [t for t in p["trials"] if not t.get("error")]
+        worst: dict[str, float] = {}
+        rules: dict[str, None] = {}
+        for t in good:
+            for msg, s in t["latency"].items():
+                worst[msg] = max(worst.get(msg, 0.0), 100.0 * s["worst_us"] / s["deadline_us"])
+            for v in t["violations"]:
+                rules.setdefault(f"{v['message']} {v['rule']}")
+        bad = sum(bool(t["violations"]) for t in good)
+        usage = "  ".join(f"{m} {v:3.0f}%" for m, v in sorted(worst.items()))
+        held = len(good) - bad
+        note = "recommended" if band and p["value"] == band["recommended"] else \
+            f"same as {', '.join(known[p['value']])}" if p["value"] in known else ""
+        _out(f"  {p['value']:>10}   {style(style.sym(sym), colour, 'bold')} {held}/{len(good)} held    {usage}"
+             + (style(f"   {note}", "cyan") if note else "")
+             + (style(f"   {', '.join(rules)}", "dim") if rules else ""))
+
+
+def _print_conclusion(style: Style, tune: dict) -> None:
+    band = tune["band"]
+    comp = tune["component"]
+    _out()
+    if band is None:
+        _out(f"  {style('No safe priority found.', 'red', 'bold')} Changing the priority of {comp} alone does not "
+             f"meet every contract.")
+        return
+    span = str(band["lo"]) if band["lo"] == band["hi"] else f"{band['lo']} to {band['hi']}"
+    _out(f"  {style(f'Safe range: {span}', 'green', 'bold')}   recommended: {style(str(band['recommended']), 'bold')}")
+    for side, word in (("below", "or lower"), ("above", "or higher")):
+        edge = tune[side]
+        if not edge:
+            continue
+        what = ", ".join(f"{b['message']} {b['rule']}" for b in edge["breaks"]) or edge["status"]
+        shared = f" (the priority of {', '.join(edge['shared_with'])})" if edge["shared_with"] else ""
+        _out(f"    at {edge['value']}{' ' + word if edge['beyond'] else ''}{shared}: {what}")
+    for gap in tune["contract_gap"]:
+        _out(style(f"    the contract only asks for {gap['min_sender_priority']} on {gap['message']}; "
+                   f"measured here, it takes at least {band['lo']}", "yellow"))
+
+
+def cmd_tune(args, style: Style) -> int:
+    from trace_qnx import tune as tuning
+
+    ws = _workspace(args, style)
+    target = args.target.strip()
+    try:
+        doc, model = tuning.prepare(ws, args.scenario, target, args.vary, lo=args.low, hi=args.high,
+                                    repeat=args.repeat)
+    except tuning.TuneError as exc:
+        _err(style, str(exc))
+        return EXIT_ERROR
+    _out(f"{style('TRACE', 'bold')}  tune {style(doc['component'], 'bold')} in {args.scenario} "
+         f"{style.sym('arrow')} {style(target, 'cyan')}"
+         + (style("  [SIMULATED]", "yellow", "bold") if doc["simulated"] else ""))
+    _out(style(f"      priorities {doc['lo']} to {doc['hi']} {style.sym('dot')} {model['duration_ms'] / 1000:.1f} s "
+               f"per run {style.sym('dot')} up to {doc['repeat']} runs per priority", "grey"))
+    stop = threading.Event()
+    last: dict = {"runs": 0, "value": None}
+
+    def report(t: dict) -> None:
+        """One line per finished run. ``next`` named the priority it was measuring."""
+        if t["runs_done"] != last["runs"]:
+            p = next((p for p in t["points"] if p["value"] == last["value"]), None)
+            if p is not None:
+                colour = {"safe": "green", "broken": "red"}.get(p["status"], "yellow")
+                _out(f"  {t['runs_done']:>3}  priority {p['value']:>3}  {style(p['status'], colour)}")
+        last.update(runs=t["runs_done"], value=t["next"])
+
+    worker = threading.Thread(target=tuning.execute, args=(ws, doc, model),
+                              kwargs={"on_update": report, "stop": stop}, name="trace-tune", daemon=True)
+    worker.start()
+    try:
+        while worker.is_alive():
+            worker.join(0.2)
+    except KeyboardInterrupt:
+        _out(style("\n  stopping after the current run ...", "yellow"))
+        stop.set()
+        worker.join()
+    if doc["state"] == "failed":
+        _err(style, doc["error"])
+        for hint in _target_hint(target, doc["error"]) if target != "sim" else []:
+            _out(style(f"  hint: {hint}", "dim"))
+        return EXIT_ERROR
+    _print_map(style, doc)
+    _print_conclusion(style, doc)
+    if args.save and doc["band"]:
+        name, path = tuning.tuned_scenario(ws, doc)
+        _out(f"\n  saved {ws.relpath(path)}; run it with: trace run {name}")
+    _out(style(f"\n  {doc['runs_done']} runs, map stored as {doc['id']}; open it in Studio under Tune", "grey"))
+    return EXIT_OK if doc["band"] else EXIT_FAIL
+
+
 # ---------------------------------------------------------------------------- runs / show / report / regress
 
 def cmd_runs(args, style: Style) -> int:
@@ -563,6 +666,83 @@ def cmd_runs(args, style: Style) -> int:
         _out(f"  {r['run_id']:<42} {r['scenario'][:26]:<26} {r['target'][:20]:<20} {started:<20} "
              f"{verdict}{style(viol, 'dim')}{sim}")
     return EXIT_OK
+
+
+def _print_why(r: dict, style: Style) -> None:
+    from trace_qnx.why import fmt_us
+
+    _out(f"\n  {style('#' + str(r['violation_seq']), 'grey')} {style(str(r['message']), 'bold')} from {r['client']} to "
+         f"{r['server']}: {fmt_us(r['kernel_us'])}"
+         + (f", deadline {fmt_us(r['deadline_us'])}" if r["deadline_us"] else ""))
+    _out("  " + style(r["sentence"], "bold"))
+    lanes = r["lanes"]
+    width, lo = 64, lanes["from_us"]
+    cell = (lanes["to_us"] - lo) / width
+    full, light = ("#", ".") if not _can_print("█░") else ("█", "░")
+    _out("")
+    for lane in lanes["threads"]:
+        row, prios = [], {}
+        for i in range(width):
+            a, b = lo + i * cell, lo + (i + 1) * cell
+            share = {"running": 0.0, "ready": 0.0}
+            for s in lane["segments"]:
+                d = max(0.0, min(b, s["to_us"]) - max(a, s["from_us"]))
+                share[s["state"]] += d
+                if d:
+                    prios[s["priority"]] = prios.get(s["priority"], 0) + d
+            best = max(share, key=lambda k: share[k])
+            row.append(" " if share[best] < cell * 0.25 else
+                       style(full, "green" if lane["role"] != "other" else "red") if best == "running"
+                       else style(light, "yellow"))
+        prio = max(prios, key=lambda k: prios[k]) if prios else "-"
+        _out(f"    {lane['process'][:14]:<14} {prio:>4}  {''.join(row)}")
+    sent = int((0 - lo) / cell)
+    replied = min(width - 1, int((lanes["end_us"] - lo) / cell))
+    _out(style(f"    {'':<14} {'prio':>4}  {' ' * sent}^ sent{' ' * max(1, replied - sent - 6)}^ back in {r['client']}", "dim"))
+    _out(style(f"    {full} running   {light} ready, waiting for the CPU", "dim"))
+    _out(f"  {r['server']} ran for {fmt_us(r['server_ran_us'])}. Waiting for the CPU: {fmt_us(r['ready_us'])}"
+         + (f", of which Trace's own agent {fmt_us(r['own_us'])}" if r["own_us"] else "") + ".")
+    _out(style(f"  Kernel trace {r['kernel_us']:.0f} us, measured by Trace {r['trace_us']:.0f} us", "dim"))
+    need = r.get("needs_priority")
+    if need:
+        _out(f"  To stay ahead of {need['process']}, {need['component']} has to send above priority {need['above']}. "
+             f"Check it with: trace tune <scenario> --vary {need['component']}")
+
+
+def _can_print(text: str) -> bool:
+    try:
+        text.encode(sys.stdout.encoding or "ascii")
+        return True
+    except (UnicodeEncodeError, LookupError):
+        return False
+
+
+def cmd_why(args, style: Style) -> int:
+    from trace_qnx import why
+
+    ws = _workspace(args, style)
+    run_id = _resolve_run(ws, args.run_id, style)
+    run, events = ws.store.get_run(run_id), ws.store.get_events(run_id)
+    _out(f"{style('Why', 'bold')} {run_id}")
+    try:
+        if args.seq is not None:
+            _print_why(why.explain(ws, run, events, args.seq), style)
+            return 0
+        if not why.late_replies(events):
+            _out("  No reply was late in this run.")
+            return 0
+        groups = why.summarize(ws, run, events)
+        for g in groups:
+            if g["verdict"] == "unexplained":
+                _out(f"\n  {g['count']}x {style(str(g['message']), 'bold')}: {g['sentence']}")
+                continue
+            _print_why(why.explain(ws, run, events, g["example_seq"]), style)
+            if g["count"] > 1:
+                _out(style(f"  The same cause explains {g['count']} late {g['message']} replies in this run.", "dim"))
+        return 0
+    except why.WhyError as exc:
+        _err(style, str(exc))
+        return 2
 
 
 def cmd_show(args, style: Style) -> int:
@@ -617,13 +797,15 @@ def cmd_show(args, style: Style) -> int:
 
 
 def cmd_report(args, style: Style) -> int:
+    from trace_qnx import why
     from trace_qnx.report import render_html
 
     ws = _workspace(args, style)
     run_id = _resolve_run(ws, args.run_id, style)
     run = ws.store.get_run(run_id)
     events = ws.store.get_events(run_id)
-    html_text = render_html(run, events, run.get("verdict") or {}, ws.store.get_ai(run_id))
+    html_text = render_html(run, events, run.get("verdict") or {}, ws.store.get_ai(run_id),
+                            why=why.examples(ws, run, events))
     out = Path(args.output) if args.output else Path(ws.report_path(run_id))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html_text, encoding="utf-8")
@@ -831,6 +1013,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--run-id", help="explicit run id ([A-Za-z0-9_-]{1,40})")
     p.add_argument("-v", "--verbose", action="store_true", help="print every message, reply and pulse")
 
+    p = add("tune", cmd_tune, "find the priority of one component that meets every contract")
+    p.add_argument("scenario")
+    p.add_argument("--vary", metavar="COMPONENT[:FLAG]",
+                   help="component to tune; FLAG is its priority argument (default: the only observed component "
+                        "with a -p argument)")
+    p.add_argument("-t", "--target", default=os.environ.get("TRACE_TARGET", "sim"),
+                   help="'sim' or host:port of trace-agent (default: $TRACE_TARGET or sim)")
+    p.add_argument("--from", dest="low", type=int, help="lowest priority to try (default: chosen from the scenario)")
+    p.add_argument("--to", dest="high", type=int, help="highest priority to try")
+    p.add_argument("--repeat", type=int, default=3, help="runs per priority (default 3)")
+    p.add_argument("--save", action="store_true", help="save the recommended priority as a regression test")
+
     p = add("runs", cmd_runs, "list recorded runs")
     p.add_argument("-n", "--limit", type=int, default=30)
 
@@ -838,6 +1032,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run_id")
     p.add_argument("-n", "--limit", type=int, default=12, help="violations to list (spread over rules)")
     p.add_argument("--all", action="store_true", help="list every violation")
+
+    p = add("why", cmd_why, "name the thread that had the CPU while a reply was late (from the kernel trace)")
+    p.add_argument("run_id")
+    p.add_argument("seq", nargs="?", type=int, help="a late-reply violation (default: one example per cause)")
 
     p = add("report", cmd_report, "write the standalone HTML evidence report of a run")
     p.add_argument("run_id")

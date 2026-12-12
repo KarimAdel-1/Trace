@@ -76,7 +76,8 @@ Kinds:
   size, src {comp,pid,tid,prio} (prio = the sending thread's priority at send time), dst
   {comp,pid}, payload_hex, decoded {field: value}, corr (pairs a msg with its reply).
 - reply: the client's MsgSend returned. service, msg_id (the reply id), type, size, corr,
-  latency_ns (from MsgSend start to return, includes queueing and server execution), status,
+  latency_ns (from MsgSend start until the client runs again: queueing, server execution, and any
+  time the client waits for the CPU after the server has replied), status,
   payload_hex, decoded, src, dst.
 - pulse: service, pulse_id, code, value, src, interval_ns? (since previous same pulse).
 - violation: rule, severity (error/warning), service, msg_id, field?, expected, observed, message,
@@ -91,6 +92,16 @@ Violation rules: size, unknown_type, field.eq, field.range, field.oneof, field.m
 reply.type, reply.size, reply.field, timing.reply_within (reply later than reply_within_us),
 timing.no_reply, pulse.period, pulse.missing, protocol.order (message illegal in current
 protocol state), prio.min (sender priority below min_sender_priority), transport.error.
+
+For a late reply, `during_wait` lists what other services did between the request and its reply,
+with the waiting client's priority, and `priority_landscape` lists every priority known to be in
+use. Read them together: the cause is often on another service.
+
+`kernel_schedule`, when present, was computed by Trace from the QNX kernel trace of this run: which
+threads had the CPU during the wait (`culprits`), for how long, at which effective priority, and who
+they kept waiting. These are measurements. Build the explanation on them, say what they imply for the
+design, and spend the next steps on fixes rather than on confirming what is already measured. `own_us`
+is the load of Trace itself.
 
 You will also receive: the run's target information, component priorities (launch
 configuration and priorities observed on messages), deterministic statistics Trace computed

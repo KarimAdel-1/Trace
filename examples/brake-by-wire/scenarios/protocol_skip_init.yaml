@@ -8,7 +8,7 @@ duration_ms: 3000
 trace: false
 launch:
   - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: [], priority: 20}
-  - {component: fusion,     path: /tmp/trace/fusion,     args: ["--skip-init"]}
+  - {component: fusion,     path: /tmp/trace/fusion,     args: ["-p", "22", "--skip-init"]}
   - {component: radar,      path: /tmp/trace/radar,      args: []}
 stubs: []
 faults: []

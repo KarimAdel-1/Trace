@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from trace_qnx import runner
+from trace_qnx import runner, tune as tuning
 from trace_qnx.client import parse_target
 from trace_qnx.workspace import Workspace
 
@@ -76,6 +76,7 @@ class RunManager:
         self.ws = ws
         self._lock = threading.Lock()
         self._active: dict[str, ActiveRun] = {}
+        self._tunes: dict[str, ActiveRun] = {}
 
     # ---------------------------------------------------------------------------------- start
 
@@ -89,29 +90,79 @@ class RunManager:
             raise RunRejected(400, f"scenario '{scenario_name}' does not compile"
                                    + (f": {first.message}" if first else ""), diagnostics=diags)
         target = (target or SIM_TARGET).strip()
-        key = None
-        if target != SIM_TARGET:
-            try:
-                host, port = parse_target(target)
-            except ValueError as exc:
-                raise RunRejected(400, str(exc)) from None
-            # "localhost:7878", "LOCALHOST" and "127.0.0.1:7878" are the same agent.
-            host = host.lower()
-            key = ("127.0.0.1" if host in ("localhost", "::1") else host, port)
-
+        key = self._target_key(target)
         run_id = runner.new_run_id(scenario_name)
         run = ActiveRun(run_id=run_id, scenario=scenario_name, target=target, key=key)
         with self._lock:
-            if key is not None:
-                busy = next((r for r in self._active.values() if r.key == key), None)
-                if busy is not None:
-                    raise RunRejected(409, f"target {target} is busy with run {busy.run_id}",
-                                      run_id=busy.run_id)
+            self._claim(target, key)
             self._active[run_id] = run
         run.thread = threading.Thread(target=self._execute, args=(run,), name=f"trace-run-{run_id}",
                                       daemon=True)
         run.thread.start()
         return run_id
+
+    @staticmethod
+    def _target_key(target: str) -> tuple | None:
+        if target == SIM_TARGET:
+            return None
+        try:
+            host, port = parse_target(target)
+        except ValueError as exc:
+            raise RunRejected(400, str(exc)) from None
+        # "localhost:7878", "LOCALHOST" and "127.0.0.1:7878" are the same agent.
+        host = host.lower()
+        return ("127.0.0.1" if host in ("localhost", "::1") else host, port)
+
+    def _claim(self, target: str, key: tuple | None) -> None:
+        """Refuse if a run or a tune already uses this real target. Call with the lock held."""
+        if key is None:
+            return
+        busy = next((r for r in self._active.values() if r.key == key), None)
+        if busy is not None:
+            raise RunRejected(409, f"target {target} is busy with run {busy.run_id}", run_id=busy.run_id)
+        tune = next((t for t in self._tunes.values() if t.key == key), None)
+        if tune is not None:
+            raise RunRejected(409, f"target {target} is busy with {tune.run_id}", tune_id=tune.run_id)
+
+    # ---------------------------------------------------------------------------------- tunes
+
+    def start_tune(self, scenario: str, target: str, vary: str | None, **options) -> str:
+        target = (target or SIM_TARGET).strip()
+        key = self._target_key(target)
+        try:
+            doc, model = tuning.prepare(self.ws, scenario, target, vary, **options)
+        except tuning.TuneError as exc:
+            raise RunRejected(400, str(exc)) from None
+        job = ActiveRun(run_id=doc["id"], scenario=scenario, target=target, key=key)
+        with self._lock:
+            self._claim(target, key)
+            self._tunes[job.run_id] = job
+        tuning.save(self.ws, doc)
+
+        def work() -> None:
+            try:
+                tuning.execute(self.ws, doc, model, stop=job.stop)
+            except Exception:                         # already recorded in the tune document
+                log.exception("%s crashed", job.run_id)
+            finally:
+                with self._lock:
+                    self._tunes.pop(job.run_id, None)
+
+        job.thread = threading.Thread(target=work, name=f"trace-{job.run_id}", daemon=True)
+        job.thread.start()
+        return job.run_id
+
+    def tune_active(self, tune_id: str) -> bool:
+        with self._lock:
+            return tune_id in self._tunes
+
+    def stop_tune(self, tune_id: str) -> bool:
+        with self._lock:
+            job = self._tunes.get(tune_id)
+        if job is None:
+            return False
+        job.stop.set()
+        return True
 
     def _execute(self, run: ActiveRun) -> None:
         try:
@@ -176,7 +227,7 @@ class RunManager:
     def shutdown(self, timeout: float = 5.0) -> None:
         """Stop every active run and wait (bounded) for their evidence to be stored."""
         with self._lock:
-            runs = list(self._active.values())
+            runs = list(self._active.values()) + list(self._tunes.values())
         for run in runs:
             run.stop.set()
         deadline = time.monotonic() + timeout

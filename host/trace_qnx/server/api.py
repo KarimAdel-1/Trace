@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import trace_qnx
+from trace_qnx import tune as tuning, why
 from trace_qnx.contracts import compile_yaml
 from trace_qnx.workspace import Workspace, WorkspaceError
 
@@ -245,6 +246,56 @@ class TraceApi:
             verdict = "passed" if passed else "failed"
         return {**r, "verdict": verdict, "passed": passed, "active": active}
 
+    # --------------------------------------------------------------------------------- tunes
+
+    def start_tune(self, body: dict) -> Reply:
+        options: dict[str, Any] = {}
+        for key, name in (("lo", "lo"), ("hi", "hi"), ("repeat", "repeat")):
+            value = body.get(key)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ApiError(400, f"'{key}' must be an integer")
+            options[name] = value
+        try:
+            tune_id = self.runs.start_tune(
+                _require_str(body, "scenario", max_len=200),
+                _require_str(body, "target", optional=True, max_len=200) or SIM_TARGET,
+                _require_str(body, "vary", optional=True, max_len=100), **options)
+        except RunRejected as exc:
+            raise ApiError(exc.status, exc.message, **exc.extra) from None
+        return Reply(status=201, body={"tune_id": tune_id})
+
+    def _load_tune(self, tune_id: str) -> dict:
+        tune = tuning.load(self.ws, tune_id)
+        if tune is None:
+            raise ApiError(404, f"unknown tune '{tune_id}'")
+        if tune["state"] == "running" and not self.runs.tune_active(tune_id):
+            # Run by "trace tune" in another process, or by a host that was killed.
+            age = tuning.seconds_since_update(self.ws, tune_id)
+            if age > 120:
+                tune["state"] = "stopped"
+        return tune
+
+    def list_tunes(self) -> Reply:
+        keep = ("id", "scenario", "component", "target", "simulated", "state", "started_at", "band", "runs_done")
+        return Reply(body=[{k: t.get(k) for k in keep} for t in tuning.list_tunes(self.ws)])
+
+    def get_tune(self, tune_id: str) -> Reply:
+        return Reply(body=self._load_tune(tune_id))
+
+    def stop_tune(self, tune_id: str) -> Reply:
+        self._load_tune(tune_id)
+        ok = self.runs.stop_tune(tune_id)
+        return Reply(body={"ok": ok, "detail": "stop requested" if ok else "not running in this server"})
+
+    def save_tune(self, tune_id: str) -> Reply:
+        try:
+            name, path = tuning.tuned_scenario(self.ws, self._load_tune(tune_id))
+        except (tuning.TuneError, WorkspaceError) as exc:
+            raise ApiError(400, str(exc)) from None
+        return Reply(status=201, body={"name": name, "path": self.ws.relpath(path)})
+
     def _load_run(self, run_id: str) -> dict:
         if not RUN_ID_RE.match(run_id):
             raise ApiError(400, "invalid run id")
@@ -320,7 +371,8 @@ class TraceApi:
         run = self._load_run(run_id)
         events = self.ws.store.get_events(run_id)
         verdict = run.get("verdict") or self._provisional_verdict(run, events)
-        html = render_html(run, events, verdict, self.ws.store.get_ai(run_id))
+        html = render_html(run, events, verdict, self.ws.store.get_ai(run_id),
+                           why=why.examples(self.ws, run, events))
         headers = {"Cache-Control": "no-store"}
         if download:
             headers["Content-Disposition"] = f'attachment; filename="trace-report-{run_id}.html"'
@@ -344,6 +396,22 @@ class TraceApi:
         if run.get("simulated"):
             headers["X-Trace-Simulated"] = "true"     # placeholder blob, not a real .kev
         return Reply(body=data, content_type="application/octet-stream", headers=headers)
+
+    # ---------------------------------------------------------------- scheduling (kernel trace)
+
+    def why(self, run_id: str, seq: int) -> Reply:
+        run = self._load_run(run_id)
+        try:
+            return Reply(body=why.explain(self.ws, run, self.ws.store.get_events(run_id), seq))
+        except why.WhyError as exc:
+            raise ApiError(404, str(exc)) from None
+
+    def why_summary(self, run_id: str) -> Reply:
+        run = self._load_run(run_id)
+        try:
+            return Reply(body=why.summarize(self.ws, run, self.ws.store.get_events(run_id)))
+        except why.WhyError as exc:
+            raise ApiError(404, str(exc)) from None
 
     # ------------------------------------------------------------------------------------ AI
 

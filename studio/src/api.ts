@@ -8,7 +8,7 @@
 import type {
   AiDraft, AiExplanation, CompileResult, ContractDetail, ContractSummary, Diagnostic, StreamEvent,
   RegressionResult, RunDetail, RunSummary, ScenarioDetail, ScenarioSummary, Status, Target,
-  Verdict,
+  Tune, TuneRequest, TuneSummary, Verdict, Why, WhyGroup,
 } from './types';
 
 export class ApiError extends Error {
@@ -47,6 +47,13 @@ export interface TraceApi {
   createRegression(id: string, name?: string): Promise<RegressionResult>;
   reportUrl(id: string): string;
   traceUrl(id: string): string;
+  why(runId: string, violationSeq: number): Promise<Why>;
+  whySummary(runId: string): Promise<WhyGroup[]>;
+  tunes(): Promise<TuneSummary[]>;
+  tune(id: string): Promise<Tune>;
+  startTune(req: TuneRequest): Promise<{ tune_id: string }>;
+  stopTune(id: string): Promise<{ ok: boolean }>;
+  saveTune(id: string): Promise<{ name: string; path: string }>;
   explain(runId: string, violationSeq: number): Promise<AiExplanation>;
   draftContract(requirements: string, header?: string): Promise<AiDraft>;
 }
@@ -239,6 +246,7 @@ class HttpApi implements TraceApi {
       is_regression: Boolean(s.is_regression),
       ok: s.ok === undefined ? undefined : Boolean(s.ok),
       diagnostics: normaliseDiagnostics(s.diagnostics),
+      components: ((s.model as { launch?: { component: string }[] } | null)?.launch ?? []).map((l) => String(l.component)),
     };
   }
 
@@ -313,6 +321,34 @@ class HttpApi implements TraceApi {
 
   traceUrl(id: string): string {
     return `/api/runs/${encodeURIComponent(id)}/trace`;
+  }
+
+  why(runId: string, violationSeq: number): Promise<Why> {
+    return this.request('GET', `/api/runs/${encodeURIComponent(runId)}/why/${violationSeq}`);
+  }
+
+  whySummary(runId: string): Promise<WhyGroup[]> {
+    return this.request('GET', `/api/runs/${encodeURIComponent(runId)}/why`);
+  }
+
+  tunes(): Promise<TuneSummary[]> {
+    return this.request('GET', '/api/tunes');
+  }
+
+  tune(id: string): Promise<Tune> {
+    return this.request('GET', `/api/tunes/${encodeURIComponent(id)}`);
+  }
+
+  startTune(req: TuneRequest): Promise<{ tune_id: string }> {
+    return this.request('POST', '/api/tunes', req);
+  }
+
+  stopTune(id: string): Promise<{ ok: boolean }> {
+    return this.request('POST', `/api/tunes/${encodeURIComponent(id)}/stop`, {});
+  }
+
+  saveTune(id: string): Promise<{ name: string; path: string }> {
+    return this.request('POST', `/api/tunes/${encodeURIComponent(id)}/save`, {});
   }
 
   explain(runId: string, violationSeq: number): Promise<AiExplanation> {

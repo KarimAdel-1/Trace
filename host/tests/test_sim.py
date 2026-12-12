@@ -378,7 +378,7 @@ def test_scenario_verdicts_match_the_target():
     expected = {"priority_inversion": {("prio.min", "BRAKE_REQ"), ("timing.reply_within", "BRAKE_REQ")},
                 "priority_overcorrected": {("timing.reply_within", "RADAR_FRAME")},
                 "priority_fixed": set(), "nominal": set(),
-                "regress_priority_inversion_017f": {("prio.min", "BRAKE_REQ"),
+                "regress_priority_inversion_a3c9": {("prio.min", "BRAKE_REQ"),
                                                     ("timing.reply_within", "BRAKE_REQ")}}
     for name, rules in expected.items():
         entry = ws.scenario(name)
@@ -456,7 +456,7 @@ def test_fault_injection_delay_is_caught(wire):
     late = [e for e in evs if e["kind"] == "violation"]
     assert [v["rule"] for v in late] == ["timing.reply_within"] and late[0]["corr"] == f["corr"]
     rep = next(e for e in evs if e["kind"] == "reply" and e["corr"] == f["corr"])
-    assert 10_000_000 < rep["latency_ns"] < 11_500_000          # 7 ms delay + ~3 ms brake work
+    assert 9_000_000 < rep["latency_ns"] < 11_500_000           # 7 ms delay + 2.2 ms brake work
 
 
 # ------------------------------------------------------------------------------- faults

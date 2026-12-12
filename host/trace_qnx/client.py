@@ -211,13 +211,14 @@ class AgentClient:
     def status(self) -> dict:
         return self._command("STATUS")
 
-    def stop(self) -> dict | None:
+    def stop(self, wait: bool = True) -> dict | None:
         """Ask the agent to end the current run.
 
         If ``events()`` is iterating (possibly on another thread) this only sends ``STOP`` and
         returns None; the run then ends with a ``run_end`` event. Otherwise waits for the ack.
+        Pass ``wait=False`` when another thread is about to iterate: it would take the ack.
         """
-        if self._streaming:
+        if self._streaming or not wait:
             self._send("STOP")
             return None
         return self._command("STOP")

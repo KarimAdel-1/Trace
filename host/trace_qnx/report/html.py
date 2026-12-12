@@ -454,6 +454,49 @@ def _violation_card(v: dict, by_seq: dict[int, dict]) -> str:
 </article>"""
 
 
+def _why(items: list[dict]) -> str:
+    """Scheduling behind the late replies, from the kernel trace (see trace_qnx.why)."""
+    if not items:
+        return ""
+    blocks = []
+    for r in items:
+        lanes = r["lanes"]
+        lo, hi = lanes["from_us"], lanes["to_us"]
+        left, width, row = 170, 900, 24
+        height = row * len(lanes["threads"]) + 26
+
+        def x(us: float, lo=lo, hi=hi) -> float:
+            return left + (us - lo) / (hi - lo) * (width - left)
+
+        svg = []
+        for i, lane in enumerate(lanes["threads"]):
+            y = i * row + 4
+            prios = [s["priority"] for s in lane["segments"]]
+            svg.append(f'<text x="{left - 10}" y="{y + 12}" text-anchor="end">{esc(lane["process"])} '
+                       f'<tspan class="p">{esc(max(prios, key=prios.count)) if prios else ""}</tspan></text>')
+            for s in lane["segments"]:
+                a, w = x(s["from_us"]), max(0.6, x(s["to_us"]) - x(s["from_us"]))
+                kind = "own" if lane["process"] in ("trace-agent", "tracelogger") else lane["role"]
+                svg.append(f'<rect class="{esc(s["state"])} {esc(kind)}" x="{a:.1f}" width="{w:.1f}" '
+                           + (f'y="{y}" height="16"/>' if s["state"] == "running" else f'y="{y + 5}" height="6"/>'))
+        for us, label in ((0, "sent"), (r.get("deadline_us"), "deadline"), (lanes["end_us"], "back in " + r["client"])):
+            if us is not None and lo <= us <= hi:
+                svg.append(f'<line x1="{x(us):.1f}" x2="{x(us):.1f}" y1="0" y2="{height - 20}" class="at"/>'
+                           f'<text x="{x(us):.1f}" y="{height - 6}" text-anchor="middle" class="t">{esc(label)} '
+                           f'{us / 1000:.1f} ms</text>')
+        more = (f' The same cause explains {r["count"]} late {esc(r["message"])} replies in this run.'
+                if r.get("count", 1) > 1 else "")
+        blocks.append(f'<article class="why"><p class="vmsg"><b>{esc(r["sentence"])}</b></p>'
+                      f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="{esc(r["sentence"])}">{"".join(svg)}</svg>'
+                      f'<p class="muted">{seq_link(r["violation_seq"])} {esc(r["message"])}: {fmt_us(r["kernel_us"])} in the '
+                      f'kernel trace, {fmt_us(r["trace_us"])} measured by Trace. {esc(r["server"])} ran for '
+                      f'{fmt_us(r["server_ran_us"])} and waited for the CPU for {fmt_us(r["ready_us"])}, of which '
+                      f'{fmt_us(r["own_us"])} was Trace\'s own load.{more}</p></article>')
+    return ('<section><h2>Why it was late</h2><p class="muted">Read from the QNX kernel trace of this run. Full bars: '
+            'the thread was running. Thin bars: it was ready but another thread had the CPU.</p>'
+            + "".join(blocks) + "</section>")
+
+
 CARDS_PER_GROUP = 3        # full violation cards per (rule, message); the rest are listed as links
 MAX_GROUP_LINKS = 400
 
@@ -608,6 +651,10 @@ code,pre{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:1
 a{color:var(--accent)}
 h1{font-size:28px;margin:6px 0 14px;letter-spacing:-.01em}
 h2{font-size:17px;margin:34px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);display:inline-flex;gap:8px;align-items:center}
+.why{border:1px solid var(--line,#8884);border-radius:8px;padding:12px 16px;margin:10px 0}
+.why svg{width:100%;height:auto;font:12px ui-monospace,Consolas,monospace}.why svg text{fill:currentColor}
+.why .p,.why .t{opacity:.65}.why .t{font-size:11px}.why .at{stroke:currentColor;opacity:.45;stroke-dasharray:4 3}
+.why rect{fill:#2a78d6}.why rect.other{fill:#d0661a}.why rect.own{fill:#8a94a2}.why rect.ready{opacity:.4}
 section>h2{display:flex}
 h4{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink2)}
 .muted{color:var(--ink2)}.small{font-size:12px}
@@ -695,7 +742,8 @@ footer{margin-top:48px;padding-top:12px;border-top:1px solid var(--line);color:v
 """
 
 
-def render_html(run: dict, events: list[dict], verdict: dict | None, ai: list | None = None) -> str:
+def render_html(run: dict, events: list[dict], verdict: dict | None, ai: list | None = None,
+                why: list[dict] | None = None) -> str:
     """The complete standalone HTML report for one run."""
     events = sorted(events, key=lambda e: e.get("seq") if isinstance(e.get("seq"), int) else 0)
     verdict = verdict or run.get("verdict") or {}
@@ -712,7 +760,7 @@ def render_html(run: dict, events: list[dict], verdict: dict | None, ai: list | 
     title = f"Trace report — {run.get('scenario')} — {'PASS' if verdict.get('passed') else 'FAIL'}"
     body = "".join([
         _header(run, verdict, events), sim_html, _summary_cards(events), _expectations(verdict),
-        _violations(events, by_seq), _latency(events, deadlines), _timeline(events), _ai(ai), _event_log(events),
+        _why(why or []), _violations(events, by_seq), _latency(events, deadlines), _timeline(events), _ai(ai), _event_log(events),
     ])
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">

@@ -1,12 +1,14 @@
-# Baseline: all four components real, no load. Every contract holds.
+# Baseline: the three components, no extra load. Every contract holds.
+# fusion runs at 22: the "pf purge" thread of QNX's io-sock runs at 21 and now and then needs about
+# 9 ms, which made a brake reply late when fusion ran at 20. trace why found that thread.
 scenario: nominal
 description: All components real, no load; every message meets its contract
 contracts: [radar_fusion, brake_ctrl]
 duration_ms: 5000
-trace: false
+trace: true
 launch:
-  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: [], priority: 20}
-  - {component: fusion,     path: /tmp/trace/fusion,     args: []}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: ["-w", "2200"], priority: 20}
+  - {component: fusion,     path: /tmp/trace/fusion,     args: ["-p", "22"]}
   - {component: radar,      path: /tmp/trace/radar,      args: []}
 stubs: []
 faults: []

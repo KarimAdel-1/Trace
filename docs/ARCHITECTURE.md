@@ -42,6 +42,13 @@ the `.kev`), it does not replace it.
 6. **Kernel-trace correlation** — the agent can run `tracelogger` during a run and inserts
    `TraceEvent()` user string events for every scenario step and violation, so the `.kev` opened in
    System Profiler lines up with Trace's evidence.
+   **Cause of a late reply** (`trace why`): the host reads the `.kev` itself (`kev.py`). The markers tie the
+   two clocks together, which locates the late request on the kernel timeline. `why.py` then sums which
+   threads were RUNNING while the server or client was READY, and reports the priority each ran
+   at, where it was inherited from, and Trace's own share.
+   **Priority search** (`trace tune`): `tune.py` repeats a scenario with one component at different
+   priorities, starting beside the priorities already in use, and bisects to the edges of the range in which
+   every contract holds.
 7. **Evidence & regression** — every run is stored (SQLite) with all events. A failing run becomes a
    regression scenario in one click: same launch set, same faults, same recorded input sequence
    (replayed deterministically by the agent), with `expect` assertions.
@@ -128,7 +135,7 @@ brake_ctrl protocol: `idle --BRAKE_INIT--> armed`, `armed --BRAKE_REQ--> armed`.
 Planted, switchable defects (command-line flags) that make the story:
 - `fusion --clamp-bug`: when range_m < 4.0, decel is computed unclamped (≈ 12 m/s²) → `field.range` violation.
 - Priority, in three acts (the centrepiece of the demo, and a genuinely QNX-specific real-time
-  story). All three run `radar` (priority 35), `cpu_hog -p 30` and `brake_ctrl -w 2500` (2.5 ms of
+  story). All three run `radar` (priority 35), `cpu_hog -p 30` and `brake_ctrl -w 2200` (2.2 ms of
   work per BRAKE_REQ); only fusion's `-p` changes. QNX priority inheritance runs brake_ctrl's
   receive thread at the sender's priority.
   1. `priority_inversion`, `fusion -p 10`: brake_ctrl works at 10, the hog preempts it, BRAKE_ACK
@@ -140,7 +147,7 @@ Planted, switchable defects (command-line flags) that make the story:
   3. `priority_fixed`, `fusion -p 32`: above the hog (30), below radar (35) → every deadline met.
 
   Measured on QNX 8.0 under QEMU x86_64 (see the [verification log](VERIFICATION.md)), 20 runs each:
-  acts 1 and 2 fail in 20 of 20, act 3 passes in 16 of 20.
+  acts 1 and 2 fail in 20 of 20, act 3 passes in 20 of 20.
 - `fusion --skip-init`: sends BRAKE_REQ before BRAKE_INIT → `protocol.order`.
 
 ## 6. Engineering principles

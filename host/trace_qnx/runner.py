@@ -18,6 +18,7 @@ from typing import Callable
 
 from trace_qnx.client import AgentClient, AgentError, parse_target
 from trace_qnx.events import MalformedEvent, normalize_event
+from trace_qnx.scenario import compile_scenario
 from trace_qnx.verdict import evaluate
 from trace_qnx.workspace import Workspace, WorkspaceError
 
@@ -59,22 +60,29 @@ def _contract_meta(ws: Workspace, contract_ids: list[str]) -> dict:
 
 def execute_run(ws: Workspace, scenario_name: str, target: str, run_id: str | None = None,
                 on_event: EventCallback | None = None,
-                stop_event: threading.Event | None = None) -> str:
+                stop_event: threading.Event | None = None, *, scenario_text: str | None = None) -> str:
     """Execute ``scenario_name`` on ``target`` (``"sim"`` or ``"host:port"``); returns the run id.
 
     Every event is stored as it arrives and passed to ``on_event``. Setting ``stop_event`` ends
     the run early (the agent emits ``run_end`` with reason ``stopped``). The verdict is computed
     and stored when the run ends. On failure the run is still stored, with a failed verdict
     carrying the error, and RunError is raised.
+
+    ``scenario_text`` runs a variant of the named scenario that is not saved in the workspace.
     """
     entry = ws.scenario(scenario_name)
     if entry is None:
         raise RunError(f"unknown scenario '{scenario_name}'")
-    if not entry.result.ok:
-        first = next((d for d in entry.result.diagnostics if d.level == "error"), None)
+    result, source = entry.result, scenario_text
+    if source is None:
+        source = ws.read_text(entry.path)
+    else:
+        result = compile_scenario(source, contracts=ws.contract_models())
+    if not result.ok:
+        first = next((d for d in result.diagnostics if d.level == "error"), None)
         raise RunError(f"scenario '{scenario_name}' does not compile: "
                        f"{first.format(ws.relpath(entry.path)) if first else 'see diagnostics'}")
-    model = entry.result.model
+    model = result.model
     try:
         kct = ws.bundle_kct(model["contracts"])
     except WorkspaceError as exc:
@@ -85,8 +93,8 @@ def execute_run(ws: Workspace, scenario_name: str, target: str, run_id: str | No
     store = ws.store
     meta = _contract_meta(ws, model["contracts"])
     meta["kct"] = kct
-    meta["kst"] = entry.result.kst
-    store.create_run(run_id, model["name"], target, simulated, ws.read_text(entry.path), meta=meta)
+    meta["kst"] = result.kst
+    store.create_run(run_id, model["name"], target, simulated, source, meta=meta)
 
     events: list[dict] = []
     sim_server = None
@@ -102,7 +110,7 @@ def execute_run(ws: Workspace, scenario_name: str, target: str, run_id: str | No
         client = AgentClient(host, port, timeout=CONNECT_TIMEOUT_S)
         client.hello()
         client.load(kct)
-        client.scenario(entry.result.kst)
+        client.scenario(result.kst)
         client.run(run_id)
 
         duration_s = model["duration_ms"] / 1000.0
@@ -118,7 +126,7 @@ def execute_run(ws: Workspace, scenario_name: str, target: str, run_id: str | No
                 user_stop = stop_event is not None and stop_event.is_set()
                 if not stop_sent and (user_stop or time.monotonic() >= stop_at):
                     try:
-                        client.stop()
+                        client.stop(wait=False)
                     except AgentError as exc:
                         log.warning("STOP failed: %s", exc)
                     stop_sent = True

@@ -68,7 +68,7 @@ def _observed_ids(events: Iterable[dict]) -> set[str]:
             for ev in events if ev.get("kind") in ("msg", "reply", "pulse")}
 
 
-def _run_health(scenario_model: dict, events: list[dict]) -> list[dict]:
+def run_health(scenario_model: dict, events: list[dict]) -> list[dict]:
     """Failed results for anything that makes the run's evidence untrustworthy."""
     out: list[dict] = []
     run_end = next((e for e in reversed(events) if e.get("kind") == "run_end"), None)
@@ -184,7 +184,7 @@ def evaluate(scenario_model: dict, events: list[dict]) -> dict:
                         "passed": not errors and bool(observed), "detail": detail,
                         "evidence": [v["seq"] for v in errors if isinstance(v.get("seq"), int)][:EVIDENCE_LIMIT]})
 
-    results += _run_health(scenario_model, events)
+    results += run_health(scenario_model, events)
 
     passed = all(r["passed"] for r in results)
     failed = sum(1 for r in results if not r["passed"])

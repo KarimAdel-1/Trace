@@ -110,6 +110,18 @@ export function Timeline(props: Props) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [t0, t1, plotW, tAt, zoomAround, clampView, full.t0, full.t1]);
 
+  // A finished run with a broken contract opens on its first failure; `0` shows the whole run.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || live || focus || size.width === 0 || model.events.length === 0) return;
+    opened.current = true;
+    const first = model.events.find((e) => e.kind === 'violation' && e.rule === 'timing.reply_within')
+      ?? model.events.find((e) => e.kind === 'violation' && e.severity === 'error');
+    const span = 60_000_000;
+    if (first && full.t1 - full.t0 > span * 2) setView(clampView(first.t_ns - span * 0.6, first.t_ns + span * 0.4));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, size.width, model.events.length]);
+
   // focus requests from the table, inspector evidence links, latency chart
   useEffect(() => {
     if (!focus) return;

@@ -1,0 +1,21 @@
+# trace tune priority_inversion --target 127.0.0.1:7878, 2026-12-12. QNX 8.0.0, QEMU 11.1 x86_64, 1 vCPU, instruction-counted time.
+# 36 runs in 2 min 41 s. Other threads: radar 35, cpu_hog 30, brake_ctrl 20 (inherits its client's priority).
+# Limits: BRAKE_REQ 5 ms, RADAR_FRAME 2 ms. Runs: one for a clearly broken priority, three beside the edges and for the recommendation.
+
+fusion priority | runs | verdict | worst brake reply | worst radar reply
+              5 |    1 | broken  |          13.70 ms | 0.03 ms
+             10 |    1 | broken  |          10.84 ms | 0.03 ms
+             14 |    1 | broken  |          13.61 ms | 0.03 ms
+             15 |    3 | broken  |          10.50 ms | 0.03 ms
+             16 |    3 | broken  |          10.45 ms | 0.03 ms
+             19 |    3 | broken  |          13.46 ms | 0.03 ms
+             20 |    3 | broken  |          13.46 ms | 0.03 ms
+             21 |    3 | broken  |          10.83 ms | 0.03 ms
+             29 |    3 | broken  |          11.20 ms | 0.03 ms
+             30 |    3 | broken  |           9.61 ms | 0.03 ms
+             31 |    3 | safe    |           3.58 ms | 0.03 ms
+             32 |    3 | safe    |           3.56 ms | 0.03 ms
+             34 |    3 | safe    |           3.54 ms | 0.03 ms
+             35 |    1 | broken  |           3.49 ms | 3.52 ms
+             36 |    1 | broken  |           3.48 ms | 3.52 ms
+             40 |    1 | broken  |           3.48 ms | 3.52 ms

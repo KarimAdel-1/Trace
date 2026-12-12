@@ -1,14 +1,19 @@
 /* Actions on a finished run: open the standalone evidence report, download the kernel trace, turn
  * the run into a regression scenario, and run the scenario again. */
 import { useEffect, useState } from 'react';
-import { Download, FileText, Play, Repeat } from 'lucide-react';
+import { Download, FileText, Play, Repeat, SlidersHorizontal } from 'lucide-react';
 import { errorMessage, getApi } from '../api';
 import { startRunAndOpen } from '../lib/actions';
 import { navigate } from '../lib/router';
 import { CodeBlock, Dialog, useToast } from '../components/ui';
-import type { RegressionResult } from '../types';
+import type { RegressionResult, StreamEvent } from '../types';
 
-export function RunActions({ runId, scenario, target, failed, traceAvailable, finished, simulated }: {
+/** A violation that the priority of a component can cause. */
+export function isLate(e: StreamEvent): boolean {
+  return e.kind === 'violation' && (e.rule === 'timing.reply_within' || e.rule === 'prio.min');
+}
+
+export function RunActions({ runId, scenario, target, failed, traceAvailable, finished, simulated, late }: {
   runId: string;
   scenario: string;
   target: string;
@@ -17,7 +22,11 @@ export function RunActions({ runId, scenario, target, failed, traceAvailable, fi
   finished: boolean;
   /** simulated runs have no kernel trace: the host only stores a text placeholder for them */
   simulated?: boolean;
+  /** a reply deadline or a priority rule was broken, so the priorities are worth tuning */
+  late?: boolean;
 }) {
+  // A run made by a tune is a variant of its scenario; there is no scenario of that name to start.
+  const variant = scenario.startsWith('tune_');
   const [urls, setUrls] = useState<{ report: string; trace: string } | null>(null);
   const [regOpen, setRegOpen] = useState(false);
   const [rerunning, setRerunning] = useState(false);
@@ -59,9 +68,17 @@ export function RunActions({ runId, scenario, target, failed, traceAvailable, fi
         title={finished ? 'Create a regression scenario from this run' : 'Available once the run has finished'}>
         <Repeat size={13} /> Make regression
       </button>
-      <button className="btn btn-sm" onClick={rerun} disabled={rerunning || !scenario}>
-        {rerunning ? <span className="spinner" /> : <Play size={13} />} Run again
-      </button>
+      {late && finished && !variant && (
+        <button className="btn btn-sm" onClick={() => navigate({ name: 'tune', scenario })}
+          title="Try other priorities on the target and find the range that meets every contract">
+          <SlidersHorizontal size={13} /> Find a safe priority
+        </button>
+      )}
+      {!variant && (
+        <button className="btn btn-sm" onClick={rerun} disabled={rerunning || !scenario}>
+          {rerunning ? <span className="spinner" /> : <Play size={13} />} Run again
+        </button>
+      )}
       {regOpen && <RegressionDialog runId={runId} scenario={scenario} target={target} onClose={() => setRegOpen(false)} />}
     </>
   );

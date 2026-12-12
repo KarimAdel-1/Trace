@@ -1,0 +1,45 @@
+# `trace why` on two recorded kernel traces, 2026-12-12. QNX 8.0.0, QEMU 11.1 x86_64, 1 vCPU, instruction-counted time.
+
+Why priority_inversion-20261212-221807-a3c9
+
+  #770 BRAKE_REQ from fusion to brake_ctrl: 12.07 ms, deadline 5.00 ms
+  cpu_hog had the CPU at priority 30 for 7.10 ms, while brake_ctrl was ready to run at priority 10. brake_ctrl runs at 10 here because it inherits the priority of fusion, which sent the request.
+
+    fusion           10                                                          ░       
+    brake_ctrl       10         ████░░░█████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░█████░░░░
+    cpu_hog          30                     ░███████████░███████░███████████             
+    trace-agent      50             ███     █           █       █           ███      ████
+                   prio         ^ sent                                           ^ back in fusion
+    █ running   ░ ready, waiting for the CPU
+  brake_ctrl ran for 2.21 ms. Waiting for the CPU: 9.86 ms, of which Trace's own agent 1.84 ms.
+  Kernel trace 12066 us, measured by Trace 12072 us
+  To stay ahead of cpu_hog, fusion has to send above priority 30. Check it with: trace tune <scenario> --vary fusion
+  The same cause explains 3 late BRAKE_REQ replies in this run.
+
+  #881 BRAKE_REQ from fusion to brake_ctrl: 14.17 ms, deadline 5.00 ms
+  io-sock's pf purge thread had the CPU at priority 21 for 9.24 ms, while brake_ctrl was ready to run at priority 10. brake_ctrl runs at 10 here because it inherits the priority of fusion, which sent the request.
+
+    fusion           10                                                          ░       
+    brake_ctrl       10         ███░░░████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░███░░░██
+    io-sock          21                    ███████████████████████████░░████████         
+    trace-agent      50            ███                                ██            ███  
+                   prio         ^ sent                                           ^ back in fusion
+    █ running   ░ ready, waiting for the CPU
+  brake_ctrl ran for 2.21 ms. Waiting for the CPU: 11.96 ms, of which Trace's own agent 1.91 ms.
+  Kernel trace 14168 us, measured by Trace 14174 us
+  To stay ahead of io-sock, fusion has to send above priority 21. Check it with: trace tune <scenario> --vary fusion
+
+Why priority_overcorrec-20261212-221859-2bbc
+
+  #30 RADAR_FRAME from radar to fusion: 3.37 ms, deadline 2.00 ms
+  brake_ctrl had the CPU at priority 40 for 2.21 ms, while fusion was ready to run at priority 35. fusion runs at 35 here because it inherits the priority of radar, which sent the request. brake_ctrl runs at 40 because fusion sent it BRAKE_REQ at that priority.
+
+    radar            35        ░█                                                        
+    fusion           35         ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░       
+    brake_ctrl       40          ████████████░░░░░░░░░░░░░░████████████████░█████        
+    trace-agent      50                      ███████████████               ██            
+                   prio         ^ sent                                           ^ back in radar
+    █ running   ░ ready, waiting for the CPU
+  fusion ran for 49 µs. Waiting for the CPU: 3.35 ms, of which Trace's own agent 1.02 ms.
+  Kernel trace 3368 us, measured by Trace 3374 us
+  The same cause explains 236 late RADAR_FRAME replies in this run.

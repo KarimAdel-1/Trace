@@ -239,6 +239,13 @@ POST /api/runs/{id}/stop                 {ok}
 POST /api/runs/{id}/regression           body {name?} → {name, path, yaml}
 GET  /api/runs/{id}/report               text/html standalone evidence report
 GET  /api/runs/{id}/trace                application/octet-stream .kev (if captured)
+GET  /api/runs/{id}/why                  causes of the late replies, grouped, from the kernel trace
+GET  /api/runs/{id}/why/{seq}            cause of one late reply (`seq` of a timing.reply_within violation)
+POST /api/tunes                          body {scenario, target, vary?:"component[:flag]", repeat?, lo?, hi?} → {tune_id}
+GET  /api/tunes                          stored priority maps, newest first
+GET  /api/tunes/{id}                     the map: points with their runs, the safe range, what breaks on each side
+POST /api/tunes/{id}/stop                {ok}; the finished part is kept
+POST /api/tunes/{id}/save                saves the recommended priority as a regression scenario
 POST /api/ai/explain                     body {run_id, violation_seq} → {model, summary, hypotheses:[{text, confidence:"high|medium|low", evidence:[seq]}], next_steps:[...], disclaimer}
 POST /api/ai/draft-contract              body {requirements, header?} → {model, yaml, notes:[...], diagnostics}
 ```

@@ -13,6 +13,7 @@ import { errorMessage, getApi } from '../api';
 import { AiOffNotice, KindTag, Spinner } from '../components/ui';
 import { HexDump, type HexField } from './HexDump';
 import { eventDetail, eventName } from './EventTable';
+import { WhyInline } from './WhyPanel';
 
 interface Props {
   model: RunModel;
@@ -267,6 +268,7 @@ function ViolationBody({ v, model, runId, aiEnabled, aiModel, live, onSelect }: 
           })}
         </div>
       </section>
+      {v.rule === 'timing.reply_within' && !live && !model.runStart?.simulated && <WhyInline runId={runId} seq={v.seq} />}
       <AiExplain v={v} model={model} runId={runId} enabled={aiEnabled} aiModel={aiModel} live={live} onSelect={onSelect} />
     </>
   );

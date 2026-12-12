@@ -210,6 +210,31 @@ def test_pack_context_components_contract_and_stats() -> None:
     json.dumps(payload)  # must be serialisable
 
 
+def test_pack_shows_other_services_while_the_client_waited() -> None:
+    """The cause of a late RADAR_FRAME reply is a BRAKE_REQ on another service."""
+    radar = {"comp": "radar", "pid": 3, "tid": 1, "prio": 35}
+    fusion = {"comp": "fusion", "pid": 2, "tid": 1, "prio": 40}
+    events = [
+        ev(1, 0, "component", comp="cpu_hog", pid=9, state="spawned"),
+        ev(2, 5, "msg", service="brake", msg_id="BRAKE_REQ", corr=1, src=fusion),
+        ev(3, 6, "reply", service="brake", msg_id="BRAKE_ACK", corr=1, latency_ns=1_000_000),
+        ev(4, 20, "msg", service="fusion", msg_id="RADAR_FRAME", corr=1, src=radar),
+        ev(5, 20.1, "msg", service="brake", msg_id="BRAKE_REQ", corr=2, src=fusion),
+        ev(6, 23.2, "reply", service="brake", msg_id="BRAKE_ACK", corr=2, latency_ns=3_100_000),
+        ev(7, 23.5, "reply", service="fusion", msg_id="RADAR_ACK", corr=1, latency_ns=3_500_000),
+        ev(8, 23.5, "violation", rule="timing.reply_within", severity="error", service="fusion",
+           msg_id="RADAR_FRAME", expected="<= 2000", observed="3500", message="late", evidence=[4, 7]),
+    ]
+    run = {"run_id": "r", "scenario_yaml": 'launch: [{component: cpu_hog, path: /x, args: ["-p", "30"]}]'}
+    pack = build_evidence_pack(run, events, 8)
+    wait = pack.payload["during_wait"]
+    assert (wait["waiting_component"], wait["waiting_priority"]) == ("radar", 35)
+    assert [e["seq"] for e in wait["events_on_other_services"]] == [5, 6]      # 2 and 3 came before
+    assert {5, 6} <= pack.seqs                                                 # so they can be cited
+    assert [(r["priority"], r["component"]) for r in pack.payload["priority_landscape"]] == \
+        [(40, "fusion"), (35, "radar"), (30, "cpu_hog")]
+
+
 def test_pack_rejects_non_violation() -> None:
     run, events = priority_inversion_run()
     with pytest.raises(LookupError):

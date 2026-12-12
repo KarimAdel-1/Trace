@@ -114,7 +114,7 @@ On Windows, with SDP 8.0 in `%USERPROFILE%\qnx800` and QEMU installed
 
 ```
 powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1   # make build-x86_64 + mkifs -> target\qemu\out\trace-x86_64.ifs (~16 MB)
-powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1      # serial ksh here; -Headless, -Port, -Cpus (default 2)
+powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1      # serial ksh here; -Headless, -Port, -HostClock
 trace doctor --target 127.0.0.1:7878                                    # trace-agent 0.1.0 on QNX 8.0.0 x86pc
 ```
 
@@ -126,9 +126,9 @@ the static address 10.0.2.15, `slogger2`, a serial `ksh`, `tracelogger`, and `tr
 forwards host `127.0.0.1:7878` to the agent: no admin rights, no WSL, no SSH. The image is
 RAM-only; rebuild it after changing target code.
 
-Use 2 vCPUs: with 1, TCG is too slow and even `nominal` misses deadlines because the drain thread
-competes for the only CPU. WHPX acceleration does not work (QNX startup reports
-`LAPIC Timer not supported ... No system clock`), and `-icount` makes timing far worse. Timing
+Guest time counts executed instructions (`-icount`, 1 vCPU), so results do not depend on how busy the PC
+is. `-HostClock` turns that off and uses 2 vCPUs. WHPX acceleration does not work (QNX startup reports
+`LAPIC Timer not supported ... No system clock`). Timing
 under TCG is emulated, so absolute latencies are not hardware numbers. Details:
 [docs/QNX_SETUP.md, section 4](../docs/QNX_SETUP.md#4-recommended-traces-boot-image-on-qemu-for-windows).
 
@@ -162,11 +162,11 @@ On startup the agent creates `/dev/shmem/trc_faults` (mode 0666, so components r
 2. `priority_overcorrected`, fusion at 40: brake_ctrl works at 40, above radar's 35, starving fusion's radar handler, so `RADAR_ACK` misses its 2 ms budget. The brake deadline is met. This was found on the real QNX 8.0 kernel; `-p 40` had been planned as the fix.
 3. `priority_fixed`, fusion at 32: above the hog, below radar. Every deadline is met.
 
-On QNX 8.0 under QEMU (2 vCPU TCG) the first two fail in 20 of 20 runs and the third passes in 16 of 20; numbers are in [the verification log](../docs/VERIFICATION.md). `fusion --clamp-bug` skips the distance clamp below 4 m, so the payload range rule fires. `fusion --skip-init` violates the protocol state machine.
+On QNX 8.0 under QEMU the first two fail in 20 of 20 runs and the third passes in 20 of 20; numbers are in [the verification log](../docs/VERIFICATION.md). `fusion --clamp-bug` skips the distance clamp below 4 m, so the payload range rule fires. `fusion --skip-init` violates the protocol state machine.
 
 A miss needs a hog burst to start while brake_ctrl is serving a request, which is roughly the work time out of every 10 ms tick. During a burst fusion's control thread cannot run either, so only requests already in flight are hit. Radar and cpu_hog both wake on absolute schedules of the same clock. If the hog period were an exact multiple of 10 ms, every burst would land at the same offset after a tick, and launch timing alone would decide the whole run. Most runs would never show the miss. `cpu_hog` therefore adds a phase step (`-s`, default 3 ms) to every period. The burst start then visits every millisecond offset of the tick period once per 10 bursts, so the 5 s `priority_inversion` scenario (9 bursts at `-i 500`) always has bursts that preempt an in-flight BRAKE_REQ. `-s 0` restores the exact interval.
 
-The priority scenarios use `brake_ctrl -w 2500`, leaving 2.5 ms of slack to the 5 ms deadline. With the 3 ms default, emulator jitter under QEMU occasionally pushed one reply in `priority_fixed` just over 5 ms (5.23 ms once in 3 runs).
+The priority scenarios use `brake_ctrl -w 2200`, leaving 2.8 ms of slack to the 5 ms deadline. With the 3 ms default, emulator jitter under QEMU occasionally pushed one reply in `priority_fixed` just over 5 ms (5.23 ms once in 3 runs).
 
 ## Required abilities
 

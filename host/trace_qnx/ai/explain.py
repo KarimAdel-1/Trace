@@ -27,6 +27,21 @@ def _implicit_workspace() -> str | None:
     return None
 
 
+def _kernel_schedule(run: dict[str, Any], events: list[dict[str, Any]], seq: int, workspace: Any) -> dict | None:
+    """What the kernel trace says about a late reply, if this run has one. Never an error."""
+    try:
+        from trace_qnx import why
+        from trace_qnx.workspace import Workspace
+
+        if workspace is None:
+            return None
+        ws = workspace if hasattr(workspace, "trace_path") else Workspace(workspace)
+        result = why.explain(ws, run, events, seq)
+    except Exception:  # noqa: BLE001 - optional context, like the contract excerpt
+        return None
+    return {k: v for k, v in result.items() if k != "lanes"}
+
+
 def explain_violation(
     run: dict[str, Any],
     events: list[dict[str, Any]],
@@ -79,6 +94,10 @@ def explain_violation(
         pack = build_evidence_pack(run, list(events), seq, contract_model=model, **kwargs)
     except LookupError as exc:
         raise AIError(str(exc), status=404, code="not_found") from None
+
+    schedule = _kernel_schedule(run, list(events), seq, workspace)
+    if schedule is not None:
+        pack.payload["kernel_schedule"] = schedule
 
     user_text = EXPLAIN_INSTRUCTIONS + "\n" + json.dumps(pack.payload, ensure_ascii=False, separators=(",", ":"), default=str)
 

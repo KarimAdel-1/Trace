@@ -1,0 +1,128 @@
+# Repeated runs on QNX 8.0.0, QEMU 11.1 x86_64, 1 vCPU, instruction-counted time (-icount shift=1,sleep=off), 2026-12-12.
+# scenario | trace exit code (0 = pass) | reply: (count, median ms, worst ms) | violations by rule | run id
+
+# 1. Priority scenarios, 20 runs each; nominal with fusion at priority 20 and no kernel trace (its earlier setting).
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.13, 3.67), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-220727-6bd2
+priority_inversion      exit 1 {'BRAKE_ACK': (475, 3.5, 11.7), 'RADAR_ACK': (238, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 474, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-220732-f13b
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.13, 3.55), 'RADAR_ACK': (237, 3.5, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-220742-caae
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.6), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-220752-22fa
+nominal                 exit 1 {'BRAKE_ACK': (496, 3.1, 13.27), 'RADAR_ACK': (248, 0.03, 0.03)} {'timing.reply_within:BRAKE_REQ': 1} nominal-20261212-220801-a393
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.6, 11.98), 'RADAR_ACK': (237, 0.05, 0.06)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-220806-bcbe
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.14, 3.55), 'RADAR_ACK': (237, 3.49, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-220816-36e5
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.65), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-220826-c0f3
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.06, 3.7), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-220835-5ab6
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.63, 13.83), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 4} priority_inversion-20261212-220840-89cc
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.1, 3.55), 'RADAR_ACK': (237, 3.49, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-220850-0c53
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.1, 3.6), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-220900-06c5
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.13, 3.68), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-220910-6e65
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.62, 14.1), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 4} priority_inversion-20261212-220915-0b91
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.1, 3.55), 'RADAR_ACK': (237, 3.5, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-220925-0ebd
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.14, 3.6), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-220935-e5ee
+nominal                 exit 0 {'BRAKE_ACK': (496, 2.95, 3.65), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-220945-b167
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.63, 11.55), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-220949-3875
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.14, 3.55), 'RADAR_ACK': (237, 3.49, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221000-56a9
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.69), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-221010-1896
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.11, 3.67), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221020-4e59
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.61, 11.84), 'RADAR_ACK': (237, 0.05, 0.06)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221024-2f71
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.15, 3.55), 'RADAR_ACK': (237, 3.49, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221034-1848
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.1, 3.6), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221044-dd1b
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.12, 3.74), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221053-67a6
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.61, 11.98), 'RADAR_ACK': (237, 0.05, 0.06)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221058-6408
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.09, 3.61), 'RADAR_ACK': (237, 3.47, 3.67)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221108-26ef
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.61), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221118-723b
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.11, 3.73), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221131-ccfc
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.58, 11.35), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221135-ca52
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.11, 3.55), 'RADAR_ACK': (237, 3.49, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221148-afe6
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.1, 3.6), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221159-c282
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.13, 3.69), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221211-9d03
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.56, 11.52), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221215-92ef
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.1, 3.63), 'RADAR_ACK': (237, 3.48, 3.69)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221226-d503
+priority_fixed          exit 0 {'BRAKE_ACK': (475, 3.09, 4.53), 'RADAR_ACK': (238, 0.05, 0.06)} {} priority_fixed-20261212-221238-6535
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.13, 3.7), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221252-31bc
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.58, 11.12), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221256-cde7
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.1, 3.55), 'RADAR_ACK': (237, 3.5, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221307-d2fc
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.1, 3.64), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-221317-c997
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.09, 3.74), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221327-7a21
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.56, 11.44), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221331-081d
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.1, 3.55), 'RADAR_ACK': (237, 3.51, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221342-a574
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.1, 3.6), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-221353-630b
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.08, 3.76), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221404-d15b
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.5, 12.09), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221409-8362
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.14, 3.55), 'RADAR_ACK': (237, 3.49, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221423-600f
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.1, 3.67), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221434-19e6
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.04, 3.7), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221445-5bb6
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.57, 11.86), 'RADAR_ACK': (237, 0.05, 0.06)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221450-204c
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.1, 3.59), 'RADAR_ACK': (237, 3.47, 3.64)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221500-f4b7
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.14, 3.6), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221511-ea63
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.14, 3.73), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221522-9edb
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.59, 11.86), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221527-0882
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.1, 3.55), 'RADAR_ACK': (237, 3.48, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221539-4934
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.6), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221551-f00d
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.17, 3.72), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221604-2cf2
+priority_inversion      exit 1 {'BRAKE_ACK': (475, 3.58, 11.8), 'RADAR_ACK': (238, 0.05, 0.06)} {'prio.min:BRAKE_REQ': 474, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221610-7d0a
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.1, 3.55), 'RADAR_ACK': (237, 3.5, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221622-dfec
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.61), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-221633-a692
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.14, 3.76), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221644-8cfd
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.57, 12.11), 'RADAR_ACK': (237, 0.05, 0.06)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221649-fe48
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.14, 3.55), 'RADAR_ACK': (237, 3.49, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221700-32b6
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.6), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221711-5021
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.12, 3.73), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221722-53aa
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.51, 11.82), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221727-72e2
+priority_overcorrected  exit 1 {'BRAKE_ACK': (475, 3.11, 3.55), 'RADAR_ACK': (237, 3.5, 3.6), '?': (1, 4.71, 4.71)} {'timing.reply_within:RADAR_FRAME': 236, 'transport.error:RADAR_FRAME': 1} priority_overcorrec-20261212-221739-3b3d
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.6), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221750-7b29
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.07, 3.61), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221801-b7df
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.57, 14.17), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 4} priority_inversion-20261212-221807-a3c9
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.14, 3.55), 'RADAR_ACK': (237, 3.49, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221818-fe08
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.1, 3.6), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-221831-24f3
+nominal                 exit 1 {'BRAKE_ACK': (496, 3.1, 13.3), 'RADAR_ACK': (248, 0.03, 0.03)} {'timing.reply_within:BRAKE_REQ': 1} nominal-20261212-221842-f54a
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.62, 11.54), 'RADAR_ACK': (237, 0.05, 0.06)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221847-0d7d
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.03, 3.63), 'RADAR_ACK': (237, 3.47, 3.68)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221859-2bbc
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.14, 3.61), 'RADAR_ACK': (237, 0.05, 0.05)} {} priority_fixed-20261212-221910-d9cf
+nominal                 exit 0 {'BRAKE_ACK': (496, 3.13, 3.75), 'RADAR_ACK': (248, 0.03, 0.03)} {} nominal-20261212-221922-7336
+priority_inversion      exit 1 {'BRAKE_ACK': (474, 3.56, 11.64), 'RADAR_ACK': (237, 0.05, 0.05)} {'prio.min:BRAKE_REQ': 473, 'timing.reply_within:BRAKE_REQ': 3} priority_inversion-20261212-221927-022b
+priority_overcorrected  exit 1 {'BRAKE_ACK': (474, 3.11, 3.55), 'RADAR_ACK': (237, 3.5, 3.6)} {'timing.reply_within:RADAR_FRAME': 236} priority_overcorrec-20261212-221938-31f8
+priority_fixed          exit 0 {'BRAKE_ACK': (474, 3.09, 3.65), 'RADAR_ACK': (237, 0.05, 0.06)} {} priority_fixed-20261212-221948-3ec1
+
+# 2. nominal as shipped: fusion at priority 22, kernel trace on. 20 runs.
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.11, 3.59), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223601-f40c
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.11, 3.58), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223611-6c90
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.01, 3.59), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223620-7267
+nominal                 exit 0 {'BRAKE_ACK': (475, 2.96, 3.58), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223630-cbbd
+nominal                 exit 0 {'BRAKE_ACK': (475, 2.96, 4.52), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223638-0d0f
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.07, 4.57), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223647-a14b
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.11, 4.56), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223659-88cd
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.01, 4.58), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223707-0981
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.02, 3.58), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223719-cdb3
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.01, 3.58), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223731-2b99
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.11, 3.58), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223741-1440
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.01, 3.58), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223751-afeb
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.01, 4.53), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223801-bd32
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.01, 3.58), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223810-31d1
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.07, 4.53), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223821-b06d
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.07, 3.58), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223831-ae70
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.11, 3.58), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223841-f435
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.01, 3.58), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223850-b3f6
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.11, 3.58), 'RADAR_ACK': (238, 0.05, 0.06)} {} nominal-20261212-223900-d7cc
+nominal                 exit 0 {'BRAKE_ACK': (475, 3.07, 3.58), 'RADAR_ACK': (238, 0.05, 0.05)} {} nominal-20261212-223909-6dea
+
+# 3. The other scenarios as shipped (fusion at priority 22). 5 runs each.
+fault_injection         exit 0 {'BRAKE_ACK': (375, 3.34, 10.43), 'RADAR_ACK': (188, 0.05, 0.06)} {'timing.reply_within:BRAKE_REQ': 1} fault_injection-20261212-223919-63c1
+fault_injection         exit 0 {'BRAKE_ACK': (375, 3.35, 10.47), 'RADAR_ACK': (188, 0.05, 0.05)} {'timing.reply_within:BRAKE_REQ': 1} fault_injection-20261212-223928-48d7
+fault_injection         exit 0 {'BRAKE_ACK': (375, 3.35, 10.47), 'RADAR_ACK': (188, 0.05, 0.05)} {'timing.reply_within:BRAKE_REQ': 1} fault_injection-20261212-223936-5ada
+fault_injection         exit 0 {'BRAKE_ACK': (375, 3.33, 10.39), 'RADAR_ACK': (188, 0.05, 0.06)} {'timing.reply_within:BRAKE_REQ': 1} fault_injection-20261212-223943-6143
+fault_injection         exit 0 {'BRAKE_ACK': (375, 3.34, 10.43), 'RADAR_ACK': (188, 0.05, 0.05)} {'timing.reply_within:BRAKE_REQ': 1} fault_injection-20261212-223952-98d1
+clamp_bug               exit 1 {'BRAKE_ACK': (496, 3.05, 3.62), 'RADAR_ACK': (248, 0.03, 0.03)} {'field.range:BRAKE_REQ': 26} clamp_bug-20261212-224002-aa93
+protocol_skip_init      exit 1 {'RADAR_ACK': (148, 0.03, 0.03), 'BRAKE_ACK': (295, 0.01, 0.04)} {'protocol.order:BRAKE_REQ': 295} protocol_skip_init-20261212-224007-1822
+stubbed_brake           exit 0 {'BRAKE_ACK': (497, 0.01, 0.01), 'RADAR_ACK': (249, 0.03, 0.03)} {} stubbed_brake-20261212-224010-9250
+clamp_bug               exit 1 {'BRAKE_ACK': (496, 3.05, 3.63), 'RADAR_ACK': (248, 0.03, 0.03)} {'field.range:BRAKE_REQ': 26} clamp_bug-20261212-224015-1e13
+protocol_skip_init      exit 1 {'RADAR_ACK': (148, 0.03, 0.03), 'BRAKE_ACK': (295, 0.01, 0.04)} {'protocol.order:BRAKE_REQ': 295} protocol_skip_init-20261212-224020-3f43
+stubbed_brake           exit 0 {'BRAKE_ACK': (497, 0.01, 0.01), 'RADAR_ACK': (249, 0.03, 0.03)} {} stubbed_brake-20261212-224024-316c
+clamp_bug               exit 1 {'BRAKE_ACK': (496, 3.05, 3.62), 'RADAR_ACK': (248, 0.03, 0.03)} {'field.range:BRAKE_REQ': 26} clamp_bug-20261212-224028-34aa
+protocol_skip_init      exit 1 {'RADAR_ACK': (148, 0.03, 0.03), 'BRAKE_ACK': (295, 0.01, 0.04)} {'protocol.order:BRAKE_REQ': 295} protocol_skip_init-20261212-224033-9b22
+stubbed_brake           exit 0 {'BRAKE_ACK': (497, 0.01, 0.01), 'RADAR_ACK': (249, 0.03, 0.03)} {} stubbed_brake-20261212-224037-9588
+clamp_bug               exit 1 {'BRAKE_ACK': (496, 3.05, 3.62), 'RADAR_ACK': (248, 0.03, 0.03)} {'field.range:BRAKE_REQ': 26} clamp_bug-20261212-224041-4d47
+protocol_skip_init      exit 1 {'RADAR_ACK': (148, 0.03, 0.03), 'BRAKE_ACK': (295, 0.01, 0.04)} {'protocol.order:BRAKE_REQ': 295} protocol_skip_init-20261212-224046-2c46
+stubbed_brake           exit 0 {'BRAKE_ACK': (497, 0.01, 0.01), 'RADAR_ACK': (249, 0.03, 0.03)} {} stubbed_brake-20261212-224049-87a8
+clamp_bug               exit 1 {'BRAKE_ACK': (496, 3.05, 3.62), 'RADAR_ACK': (248, 0.03, 0.03)} {'field.range:BRAKE_REQ': 26} clamp_bug-20261212-224053-9705
+protocol_skip_init      exit 1 {'RADAR_ACK': (148, 0.03, 0.03), 'BRAKE_ACK': (295, 0.01, 0.04)} {'protocol.order:BRAKE_REQ': 295} protocol_skip_init-20261212-224058-278b
+stubbed_brake           exit 0 {'BRAKE_ACK': (497, 0.01, 0.01), 'RADAR_ACK': (249, 0.03, 0.03)} {} stubbed_brake-20261212-224101-fe40

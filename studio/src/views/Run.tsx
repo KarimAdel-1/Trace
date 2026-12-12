@@ -13,7 +13,7 @@ import { fmtDuration, fmtEndReason } from '../lib/format';
 import { EmptyState, Kbd, LoadingRows, SimBadge, useToast } from '../components/ui';
 import { RunView } from '../viz/RunView';
 import { ExpectationList, VerdictBanner } from '../viz/Verdict';
-import { RunActions } from '../viz/RunActions';
+import { isLate, RunActions } from '../viz/RunActions';
 
 export function RunPage({ runId, initialScenario }: { runId?: string; initialScenario?: string }) {
   const { status, setLiveRunId } = useApp();
@@ -173,7 +173,8 @@ export function RunPage({ runId, initialScenario }: { runId?: string; initialSce
                 running={!detail && !stream.error}
                 actions={detail ? (
                   <RunActions runId={runId} scenario={detail.run.scenario} target={detail.run.target}
-                    failed={verdict?.passed === false} traceAvailable={Boolean(detail.trace_available)} finished simulated={simulated} />
+                    failed={verdict?.passed === false} traceAvailable={Boolean(detail.trace_available)} finished simulated={simulated}
+                    late={detail.events.some(isLate)} />
                 ) : undefined} />
               {verdict && verdict.expectations.length > 0 && (
                 <section className="panel" style={{ flex: 'none', maxHeight: 180, overflow: 'auto' }} aria-label="Expectations">

@@ -10,15 +10,25 @@ pip install -e host                                   # Python 3.10+, PyYAML onl
 cd examples/brake-by-wire
 trace run priority_inversion --target sim              # exit 1: timing.reply_within + prio.min, with evidence seqs
 trace run priority_fixed --target sim                  # exit 0: same load, fusion at priority 32
+TRACE_SIM_SPEED=10 trace tune priority_inversion --target sim   # 50 s: safe range 31 to 34
 trace serve --open                                     # Studio; SIMULATED banner on every simulated run
 ```
+
+In PowerShell, set the speed first: `$env:TRACE_SIM_SPEED = "10"`.
+
+The headline results come from QNX, and you can read them without installing anything:
+
+- **The cause:** [`evidence/qnx-why-2026-12-12.txt`](evidence/qnx-why-2026-12-12.txt). Trace reads the kernel trace and names the
+  thread that made each reply late. In one run that was `io-sock`'s `pf purge`, a QNX network thread that is not part of our demo.
+- **The fix:** [`evidence/qnx-tune-2026-12-12.txt`](evidence/qnx-tune-2026-12-12.txt). 36 runs find the only range of priorities that
+  meets every deadline, and show that our own contract asked for too little.
 
 Use `python -m trace_qnx` if `trace` is not on `PATH`. `TRACE_SIM_SPEED=10` runs ten times faster.
 
 ## Minute 2–3: run the tests
 
 ```sh
-cd host && python -m pytest -q                        # 346 passed
+cd host && python -m pytest -q                        # 398 passed
 sh target/engine/host_test.sh                         # needs zig: strict -Werror, UBSan, kct-check
 sh .github/scripts/target_checks.sh                   # needs zig: QNX sources vs stubs (-Werror) + agent tests
 ```
@@ -38,23 +48,24 @@ powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1 -Headless
 cd examples\brake-by-wire
 trace doctor --target 127.0.0.1:7878                       # trace-agent 0.1.0 on QNX 8.0.0 x86pc
 trace run priority_inversion --target 127.0.0.1:7878       # act 1: exit 1, timing.reply_within + prio.min on BRAKE_REQ
+trace why latest                                           # names the thread that had the CPU during each late reply
 trace run priority_overcorrected --target 127.0.0.1:7878   # act 2: exit 1, timing.reply_within on RADAR_FRAME only
 trace run priority_fixed --target 127.0.0.1:7878           # act 3: exit 0
-trace show latest                                          # violations by rule, latency percentiles vs deadline
+trace tune priority_inversion --target 127.0.0.1:7878      # about 3 minutes: the safe priority range
 ```
 
-What we observed on 2026-12-12 (QEMU x86_64, 2 vCPUs, software emulation; timings are emulated):
+What we observed on 2026-12-12 (QEMU x86_64, 1 vCPU, instruction-counted time; timings are emulated):
 
 | Scenario | Verdict | Evidence |
 |---|---|---|
-| `nominal` | PASS, 13/20 runs | Failing runs had 1 to 3 late replies out of about 740 |
-| `priority_inversion` | FAIL, 20/20 runs | 4–11 late `BRAKE_ACK`s per run, worst 9.9–15.2 ms; `prio.min` on 469–471 `BRAKE_REQ`s |
-| `priority_overcorrected` | FAIL, 20/20 runs | 64–117 `RADAR_ACK`s over 2 ms per run; brake deadline met in 18 of 20 |
-| `priority_fixed` | PASS, 16/20 runs | Each failing run had one `BRAKE_ACK` at 5.07–5.31 ms |
-| `clamp_bug` | FAIL | 26 `field.range` (decel 12.5 outside [0, 9.81]) |
-| `protocol_skip_init` | FAIL | 294 `protocol.order` |
-| `stubbed_brake` | PASS | The agent's stub served `trace_demo/brake_ctrl` |
-| `fault_injection` | PASS | The injected 7 ms delay was detected |
+| `nominal` | PASS, 20/20 runs | Worst `BRAKE_ACK` 4.6 ms, limit 5 |
+| `priority_inversion` | FAIL, 20/20 runs | 3 or 4 late `BRAKE_ACK`s per run, worst 11.1–14.2 ms; `prio.min` on 473–474 `BRAKE_REQ`s |
+| `priority_overcorrected` | FAIL, 20/20 runs | 236 `RADAR_ACK`s over 2 ms per run; brake deadline met in every run |
+| `priority_fixed` | PASS, 20/20 runs | Worst `BRAKE_ACK` 4.5 ms, limit 5 |
+| `clamp_bug` | FAIL, 5/5 runs | 26 `field.range` (decel 12.5 outside [0, 9.81]) |
+| `protocol_skip_init` | FAIL, 5/5 runs | 295 `protocol.order` |
+| `stubbed_brake` | PASS, 5/5 runs | The agent's stub served `trace_demo/brake_ctrl` |
+| `fault_injection` | PASS, 5/5 runs | The injected 7 ms delay was detected |
 
 Traced scenarios also leave a real kernel trace in `.trace\traces\<run_id>.kev` (about 40 MB).
 With the SDP environment loaded, `traceprinter -f <file> | findstr /c:"trace mark" /c:"trace violation"` shows Trace's marks
@@ -64,7 +75,7 @@ and violations as `USREVENT` strings on the kernel timeline.
 
 | Verified on the host, in CI | Verified on QNX 8.0 (QEMU x86_64), 2026-12-12 | Not verified yet |
 |---|---|---|
-| Contract/scenario compilers, C engine, simulator/engine parity, verdicts, store, client, runner, server, regressions, report, AI citation validation, Studio build | `qcc` build for x86_64 and aarch64le (0 errors, 0 warnings); SDP 8.0 `libc.so.6` exports every interposed symbol; boot image; `trace doctor`; every demo scenario with its expected verdict (table above); `.kev` capture with Trace markers, checked with `traceprinter` | Any run on a Raspberry Pi 5 (aarch64le is build-only); opening a `.kev` in the System Profiler GUI; hardware (non-emulated) latencies. See the [verification log](VERIFICATION.md) |
+| Contract/scenario compilers, C engine, simulator/engine parity, verdicts, store, client, runner, server, regressions, report, AI citation validation, Studio build | `qcc` build for x86_64 and aarch64le (0 errors, 0 warnings); SDP 8.0 `libc.so.6` exports every interposed symbol; boot image; `trace doctor`; every demo scenario with its expected verdict (table above); `.kev` capture with Trace markers; `trace why` on real kernel traces, with the same thread events as `traceprinter`; `trace tune` | Any run on a Raspberry Pi 5 (aarch64le is build-only); opening a `.kev` in the System Profiler GUI; hardware (non-emulated) latencies. See the [verification log](VERIFICATION.md) |
 
 ---
 
@@ -80,6 +91,7 @@ and violations as `USREVENT` strings on the kernel timeline.
 | Stub servers for missing components | [`target/agent/stub.c`](../target/agent/stub.c) `stub_main`; [`target/engine/src/stub.c`](../target/engine/src/stub.c) `trc_contracts_build_stub_reply` | `test_stub_json.c`; scenario `stubbed_brake` (passes on QNX 8.0) |
 | Deterministic replay of recorded inputs | [`target/agent/replay.c`](../target/agent/replay.c) `replay_main`; offered by [`host/trace_qnx/regress.py`](../host/trace_qnx/regress.py) `_replay_candidates` | `test_regress_report.py::test_replay_inputs_are_offered_commented_out` |
 | Kernel trace capture and markers | [`target/agent/trace.c`](../target/agent/trace.c) (`tracelogger -w -n 0 -s <s> -f <file>`, `TraceEvent` user string events); host fetch in [`host/trace_qnx/runner.py`](../host/trace_qnx/runner.py) `execute_run` | `test_client.py::test_fetch_trace_binary_body`; `test_runs_e2e.py::test_runner_stores_events_trace_and_verdict_from_a_real_agent_protocol`; on QNX 8.0, `traceprinter` shows the markers in the fetched `.kev` |
+| Reads QNX kernel traces itself, with no SDP tools | [`host/trace_qnx/kev.py`](../host/trace_qnx/kev.py) `parse` | `test_why.py::test_reader_decodes_states_names_and_markers`, `test_reader_follows_the_clock_over_its_32_bit_wrap`, `test_reader_survives_a_cut_file`; 120,316 thread events identical to `traceprinter` on a real trace |
 | Robust agent protocol client | [`host/trace_qnx/client.py`](../host/trace_qnx/client.py) | `test_client.py`: partial lines, byte-length bodies, events before ack, timeouts, dropped connections, cross-thread stop (18 tests) |
 | Simulator holds the same rules as the engine | [`host/trace_qnx/sim/checker.py`](../host/trace_qnx/sim/checker.py) | [`test_sim_engine_parity.py`](../host/tests/test_sim_engine_parity.py): builds the C engine with zig and requires identical evidence for every rule; `test_event_shapes.py` |
 | Normative formats | [`docs/PROTOCOL.md`](PROTOCOL.md) | `test_contracts.py::test_kct_rendering_is_exact` (golden KCT from PROTOCOL.md section 2) |
@@ -93,6 +105,7 @@ and violations as `USREVENT` strings on the kernel timeline.
 | Precise diagnostics with line numbers | [`host/trace_qnx/contracts/compiler.py`](../host/trace_qnx/contracts/compiler.py) `compile_yaml` (YAML is composed, not `safe_load`ed, to keep line numbers) | `test_contracts.py::test_errors_are_reported_on_the_right_line`, `test_every_problem_is_reported_in_one_pass`, `test_duplicate_yaml_keys_are_errors` |
 | Live timeline, inspector, raw bytes | [`studio/src/viz/Timeline.tsx`](../studio/src/viz/Timeline.tsx), [`Inspector.tsx`](../studio/src/viz/Inspector.tsx), [`ByteLayout.tsx`](../studio/src/viz/ByteLayout.tsx), [`HexDump.tsx`](../studio/src/viz/HexDump.tsx), virtualised [`EventTable.tsx`](../studio/src/viz/EventTable.tsx) | `trace serve --open`, run `priority_inversion`, click a violation. UI without a server: `?mock=1` (canned data, labelled) |
 | Simulated output can never pass as real | `"simulated": true` on every simulator event; Studio banner ([`studio/src/App.tsx`](../studio/src/App.tsx)); report watermark ([`host/trace_qnx/report/html.py`](../host/trace_qnx/report/html.py)) | `test_regress_report.py::test_report_marks_simulated_runs` |
+| The cause is drawn, not just stated | [`studio/src/viz/WhyPanel.tsx`](../studio/src/viz/WhyPanel.tsx): CPU lanes around the late request. [`TuneMap.tsx`](../studio/src/viz/TuneMap.tsx): reply time against priority, with the safe range | Screenshots in the [README](../README.md) |
 | Standalone, shareable evidence report | `render_html` in `report/html.py` | `test_report_structure_and_evidence_links`, `test_report_escapes_untrusted_text`, `test_verdict_store.py::test_report_is_standalone_html` |
 | One-command install, no Node for users | Built Studio committed in `host/trace_qnx/server/static`, packaged via [`host/pyproject.toml`](../host/pyproject.toml) | Quickstart above |
 
@@ -101,9 +114,12 @@ and violations as `USREVENT` strings on the kernel timeline.
 | Claim | Where to look | Proof |
 |---|---|---|
 | Finds a real, QNX-specific integration defect (priority inheritance under load) | [`scenarios/priority_inversion.yaml`](../examples/brake-by-wire/scenarios/priority_inversion.yaml), [`contracts/brake_ctrl.yaml`](../examples/brake-by-wire/contracts/brake_ctrl.yaml) (`min_sender_priority`, `reply_within_us`); demo components in [`target/demo/fusion.c`](../target/demo/fusion.c) (`-p`) and `cpu_hog.c` | FAIL in 20/20 runs on QNX 8.0 (table above); `test_runs_e2e.py::test_sim_scenarios_tell_the_demo_story` asserts the simulator outcomes |
-| Catches a wrong fix: contracts on every interface show that raising the client's priority moves the failure | [`scenarios/priority_overcorrected.yaml`](../examples/brake-by-wire/scenarios/priority_overcorrected.yaml) (fusion 40) vs [`priority_fixed.yaml`](../examples/brake-by-wire/scenarios/priority_fixed.yaml) (fusion 32); [`contracts/radar_fusion.yaml`](../examples/brake-by-wire/contracts/radar_fusion.yaml) (`reply_within_us: 2000`) | Found on the real QNX 8.0 kernel: FAIL on `RADAR_FRAME` in 20/20 runs, while 32 passes in 16/20 |
+| Names the thread that made a reply late | [`host/trace_qnx/why.py`](../host/trace_qnx/why.py) `explain`, `analyze` | `test_why.py::test_names_the_thread_that_took_the_cpu`, `test_names_a_system_thread_the_scenario_never_launched`, `test_slow_work_is_not_blamed_on_scheduling`; [two real runs](evidence/qnx-why-2026-12-12.txt) |
+| Measures the priority that meets every contract | [`host/trace_qnx/tune.py`](../host/trace_qnx/tune.py) | `test_tune.py::test_sweep_finds_the_band_between_the_hog_and_the_radar`, `test_no_safe_priority_is_reported_as_such`; [36 runs on QNX](evidence/qnx-tune-2026-12-12.txt) |
+| Reports its own cost | `why.py` counts `trace-agent` and `tracelogger` separately | `test_why.py::test_traces_own_load_is_reported_as_its_own` |
+| Catches a wrong fix: contracts on every interface show that raising the client's priority moves the failure | [`scenarios/priority_overcorrected.yaml`](../examples/brake-by-wire/scenarios/priority_overcorrected.yaml) (fusion 40) vs [`priority_fixed.yaml`](../examples/brake-by-wire/scenarios/priority_fixed.yaml) (fusion 32); [`contracts/radar_fusion.yaml`](../examples/brake-by-wire/contracts/radar_fusion.yaml) (`reply_within_us: 2000`) | Found on the real QNX 8.0 kernel: FAIL on `RADAR_FRAME` in 20/20 runs, while 32 passes in 20/20 |
 | Integration can start before every component exists | `stubs:` in [`scenarios/stubbed_brake.yaml`](../examples/brake-by-wire/scenarios/stubbed_brake.yaml) | same test |
-| Every failure becomes a regression that fails until fixed | [`host/trace_qnx/regress.py`](../host/trace_qnx/regress.py) `make_regression`; sample output [`regressions/regress_priority_inversion_017f.yaml`](../examples/brake-by-wire/regressions/regress_priority_inversion_017f.yaml) | `test_regress_report.py::test_regression_round_trip`, `test_deliberately_provoked_violations_are_not_negated`, `test_runs_e2e.py::test_regression_of_a_failing_run_fails_again` |
+| Every failure becomes a regression that fails until fixed | [`host/trace_qnx/regress.py`](../host/trace_qnx/regress.py) `make_regression`; sample output [`regressions/regress_priority_inversion_a3c9.yaml`](../examples/brake-by-wire/regressions/regress_priority_inversion_a3c9.yaml) | `test_regress_report.py::test_regression_round_trip`, `test_deliberately_provoked_violations_are_not_negated`, `test_runs_e2e.py::test_regression_of_a_failing_run_fails_again` |
 | Complements QNX tools instead of replacing them | `.kev` with Trace markers for System Profiler / VS Code Toolkit ([`docs/QNX_SETUP.md`](QNX_SETUP.md#10-kernel-trace-and-system-profiler) section 10) | Real `.kev` captured on QNX 8.0 and decoded with `traceprinter`, markers present; not yet opened in the System Profiler GUI |
 | Usable in CI | Exit codes 0 pass / 1 fail / 2 error ([`host/README.md`](../host/README.md)); `TRACE_TARGET` | CI smoke test in `ci.yml` relies on these exit codes |
 
@@ -112,8 +128,10 @@ and violations as `USREVENT` strings on the kernel timeline.
 | Claim | Where to look | Proof |
 |---|---|---|
 | Contracts as executable integration specs for QNX message passing, including priority | [`docs/PROTOCOL.md`](PROTOCOL.md) section 1; rule `prio.min` in `checker.c` | `test_checker.c::chk_prio_min` |
+| The tool corrects the contract | `contract_gap` in [`tune.py`](../host/trace_qnx/tune.py): compares the declared `min_sender_priority` with the measured one | `test_tune.py::test_conclusion_names_what_breaks_and_whose_priority_it_is`; on QNX, 15 declared and 31 measured |
 | AI never decides a verdict | Verdict is [`host/trace_qnx/verdict.py`](../host/trace_qnx/verdict.py) `evaluate` only; AI output stored separately ([`host/trace_qnx/store.py`](../host/trace_qnx/store.py)) | `test_verdict_store.py` (verdict rules); `verdict.py` imports nothing from `trace_qnx.ai`; AI output lives in its own `ai_outputs` table |
 | Every AI claim is tied to evidence, and citations are checked by code | [`host/trace_qnx/ai/evidence.py`](../host/trace_qnx/ai/evidence.py) `build_evidence_pack`, `validate_explanation` | `test_ai.py::test_validation_drops_unknown_citations_and_downgrades`, `test_pack_contains_violation_citations_and_partners`, `test_pack_window_is_bounded_and_same_service` |
+| The AI reasons over measured scheduling, not over a guess | `_kernel_schedule` in [`ai/explain.py`](../host/trace_qnx/ai/explain.py) | `test_why.py::test_ai_gets_the_measured_schedule`; two live explanations named the true cause ([log](VERIFICATION.md)) |
 | AI output is labelled as hypothesis everywhere | `Inspector.tsx` badge "AI hypothesis — not evidence"; report section in `report/html.py` `_ai` | `test_regress_report.py::test_report_ai_section_is_labelled_and_separate` |
 | Contract drafting validated by the real compiler, with a repair loop | [`host/trace_qnx/ai/draft.py`](../host/trace_qnx/ai/draft.py) | `test_ai.py::test_draft_repair_loop_feeds_diagnostics_back`, `test_draft_gives_up_after_two_repairs` |
 | Works fully without AI | `is_enabled()` in [`host/trace_qnx/ai/__init__.py`](../host/trace_qnx/ai/__init__.py) | `test_ai.py::test_disabled_without_key` |

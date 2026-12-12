@@ -92,6 +92,13 @@ class TraceRequestHandler(BaseHTTPRequestHandler):
             ("GET", re.compile(r"^/api/runs/([^/]+)/report$"),
              lambda m: a.report(m[1], self._query_flag("download"))),
             ("GET", re.compile(r"^/api/runs/([^/]+)/trace$"), lambda m: a.trace(m[1])),
+            ("GET", re.compile(r"^/api/runs/([^/]+)/why$"), lambda m: a.why_summary(m[1])),
+            ("GET", re.compile(r"^/api/runs/([^/]+)/why/(\d{1,12})$"), lambda m: a.why(m[1], int(m[2]))),
+            ("POST", re.compile(r"^/api/tunes$"), lambda m: a.start_tune(self._json())),
+            ("GET", re.compile(r"^/api/tunes$"), lambda m: a.list_tunes()),
+            ("GET", re.compile(r"^/api/tunes/([^/]+)$"), lambda m: a.get_tune(m[1])),
+            ("POST", re.compile(r"^/api/tunes/([^/]+)/stop$"), lambda m: a.stop_tune(m[1])),
+            ("POST", re.compile(r"^/api/tunes/([^/]+)/save$"), lambda m: a.save_tune(m[1])),
             ("POST", re.compile(r"^/api/ai/explain$"), lambda m: a.ai_explain(self._json())),
             ("POST", re.compile(r"^/api/ai/draft-contract$"), lambda m: a.ai_draft_contract(self._json())),
         ]

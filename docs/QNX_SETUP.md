@@ -171,7 +171,8 @@ card and QEMU user-mode networking that forwards host `127.0.0.1:<Port>` to the 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-Cpus` | 2 | Virtual CPUs. Keep 2 (see 4.5) |
+| `-HostClock` | off | Let guest time follow the PC's clock instead of counting instructions (see 4.5) |
+| `-Cpus` | 1 | Virtual CPUs; 2 with `-HostClock` |
 | `-Port` | 7878 | Host port forwarded to the agent |
 | `-MemoryMB` | 1024 | Guest RAM. Traces are written to `/dev/shmem` (RAM), about 40 MB per 5 s run |
 | `-Headless` | off | Run in the background; the serial console goes to `target\qemu\out\serial.log` and the pid to `out\qemu.pid`. Stop it with the `Stop-Process -Id <pid>` line the script prints |
@@ -190,8 +191,10 @@ cd examples\brake-by-wire
 trace doctor --target 127.0.0.1:7878                # trace-agent 0.1.0 on QNX 8.0.0 x86pc
 trace run nominal --target 127.0.0.1:7878
 trace run priority_inversion --target 127.0.0.1:7878
+trace why latest                                  # names the thread that had the CPU
 trace run priority_overcorrected --target 127.0.0.1:7878
 trace run priority_fixed --target 127.0.0.1:7878
+trace tune priority_inversion --target 127.0.0.1:7878   # about 3 minutes: finds the safe range, 31 to 34
 $env:TRACE_TARGETS = "127.0.0.1:7878"; trace serve --open
 ```
 
@@ -202,11 +205,13 @@ needed for the other routes.
 
 - QEMU runs this image in **software emulation (TCG)**. Latencies are emulated: the runs show how
   the real QNX kernel schedules the components, but absolute numbers are not hardware numbers.
-- **Use 2 vCPUs.** With 1 vCPU, TCG is too slow: even `nominal` misses deadlines, because the
-  agent's 1 ms drain thread competes with the components for the only CPU.
+- **Guest time counts instructions.** The script starts QEMU with `-icount shift=1,sleep=off`, so each
+  instruction takes 2 ns of guest time. If Windows pauses QEMU, QNX does not see a pause, and the
+  same scenario gives the same verdict on every run.
+- **`-HostClock` turns that off.** Guest time then follows the PC, and a busy PC makes replies late: the fixed
+  demo scenario passed only 16 of 20 runs. It needs 2 virtual CPUs, because one is too slow in real time.
 - **WHPX acceleration does not work** with this image: QNX startup reports
   `LAPIC Timer not supported` and `No system clock`. The script does not request it.
-- `-icount` makes timing far worse; the script does not use it.
 
 ## 5. Build the Trace target programs
 
@@ -383,10 +388,10 @@ TRACE_TARGETS=127.0.0.1:7878 trace serve --open                # sh
 Runs on a real target are **not** marked SIMULATED, and `run_start.target` records the agent's
 HELLO information (OS, release, architecture, hostname) as provenance.
 
-Results on route Q (QNX 8.0.0, 2 vCPU TCG, 20 runs of each priority scenario): `priority_inversion`
-failed every time with 4 to 11 late `BRAKE_ACK`s and `prio.min`; `priority_overcorrected` failed every
-time with 64 to 117 late `RADAR_ACK`s; `priority_fixed` passed 16 times, and each other run had one
-`BRAKE_ACK` at most 0.31 ms late. `stubbed_brake` and `fault_injection` pass; `nominal` passed 13 of 20.
+Results on route Q (QNX 8.0.0, default settings, 20 runs of each priority scenario): `priority_inversion`
+failed every time with 3 or 4 late `BRAKE_ACK`s and `prio.min`; `priority_overcorrected` failed every
+time with 236 late `RADAR_ACK`s; `priority_fixed` and `nominal` passed every time.
+`stubbed_brake` and `fault_injection` pass.
 `clamp_bug` fails with `field.range` and `protocol_skip_init` with `protocol.order`.
 
 The misses depend on scheduling. Under QEMU they appeared in every run; on a faster machine or on
@@ -395,7 +400,7 @@ raise `duration_ms` to 10000 or change the hog to `-i 100` in a copy of the scen
 
 ## 10. Kernel trace and System Profiler
 
-Scenarios with `trace: true` (`priority_inversion`, `priority_overcorrected`, `priority_fixed`,
+Scenarios with `trace: true` (`nominal`, `priority_inversion`, `priority_overcorrected`, `priority_fixed`,
 `fault_injection`) make the agent run `tracelogger` for the run and insert a `TraceEvent()` user
 string event at every mark and violation. After `run_end`, the host fetches the trace
 automatically:
@@ -403,6 +408,9 @@ automatically:
 - file: `examples/brake-by-wire/.trace/traces/<run_id>.kev` (about 40 MB for a 5 s run)
 - Studio: **Trace .kev** button on the run page
 - HTTP: `GET /api/runs/<run_id>/trace`
+
+**Trace reads this file for you.** `trace why <run>` finds each late request in it and names the thread that
+had the CPU. Studio shows the same on the run page under **Why it was late**.
 
 **Verified on route Q:** the file is a real QNX kernel trace. The SDP's `traceprinter` decodes it
 (from cmd after `qnxsdp-env.bat`), and Trace's markers are on the kernel timeline as `USREVENT`
@@ -422,7 +430,7 @@ traceprinter -f examples\brake-by-wire\.trace\traces\<run_id>.kev | findstr /c:"
   ([Importing and exporting kernel event trace results](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.ide.userguide/topic/exporting_sysprofiler_results.html),
   [System Profiler](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.ide.userguide/topic/sysprofiler_tool.html)).
 
-What to look for (expected from the scenario design, not yet confirmed in the GUI): in
+What to look for (`trace why` finds this in the trace; not yet confirmed in the GUI): in
 `priority_inversion`, around a `timing.reply_within` marker, `brake_ctrl`'s receive thread is READY
 at priority 10 while a `cpu_hog` thread at priority 30 is RUNNING. In `priority_overcorrected`,
 `brake_ctrl` runs at 40 while fusion's radar handler waits at 35. In `priority_fixed`, `brake_ctrl`
@@ -478,7 +486,7 @@ preempts brake_ctrl.
 | `build-image.ps1`: QNX SDP 8.0 not found | Pass `-Sdp <path>` or set `$env:QNX_SDP` to the folder that holds `qnxsdp-env.bat` |
 | `run-qemu.ps1`: QEMU not found | `winget install SoftwareFreedomConservancy.QEMU`, or pass `-Qemu <path>` |
 | Route Q: `trace doctor` cannot connect | Wait for `Trace: target ready` on the console (or in `out\serial.log`). If another program uses host port 7878, boot with `-Port 7879` and use `--target 127.0.0.1:7879` |
-| Route Q: even `nominal` misses deadlines | Booted with `-Cpus 1`. Use the default of 2 vCPUs |
+| Route Q: even `nominal` misses deadlines | Booted with `-HostClock`, so a busy PC delays the guest. Leave that option out |
 | QNX startup prints `LAPIC Timer not supported` / `No system clock` | QEMU was started with WHPX acceleration. Use TCG, the script's default |
 | `trace doctor` cannot connect | Agent not running, wrong IP, or no forwarding. On the target: `pidin \| grep trace-agent`. From WSL2: `nc -vz <vm-ip> 7878`. Restart the SSH tunnel after the VM restarts |
 | Agent says `busy` | One host session at a time, and a run is active. Wait for `run_end` or `STOP` it from the CLI with Ctrl-C |

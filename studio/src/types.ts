@@ -338,7 +338,83 @@ export interface ScenarioDetail {
   is_regression?: boolean;
   ok?: boolean;
   diagnostics?: Diagnostic[];
+  /** components the scenario launches, in launch order */
+  components: string[];
 }
+
+// ------------------------------------------------------------------ tune (trace tune)
+
+export interface TuneLatency { n: number; late: number; deadline_us: number; p50_us: number; p99_us: number; worst_us: number }
+export interface TuneTrial {
+  run_id: string;
+  violations: { message: string; rule: string; count: number }[];
+  latency: Record<string, TuneLatency>;
+  error?: string;
+}
+/** safe: no run broke a contract. broken: every run did. mixed: some did. invalid: nothing measured. */
+export type TunePointStatus = 'safe' | 'mixed' | 'broken' | 'invalid';
+export interface TunePoint { value: number; status: TunePointStatus; trials: TuneTrial[] }
+export interface TuneEdge {
+  value: number;
+  status: TunePointStatus;
+  breaks: { message: string; rule: string; count: number }[];
+  shared_with: string[];
+  beyond: boolean;
+}
+export interface Tune {
+  id: string;
+  scenario: string;
+  component: string;
+  knob: string;
+  current: number | null;
+  target: string;
+  simulated: boolean;
+  lo: number;
+  hi: number;
+  repeat: number;
+  started_at: string;
+  finished_at: string | null;
+  state: 'running' | 'done' | 'stopped' | 'failed';
+  error: string | null;
+  known: { priority: number; components: string[] }[];
+  minimums: { message: string; min_sender_priority: number }[];
+  points: TunePoint[];
+  next: number | null;
+  runs_done: number;
+  band: { lo: number; hi: number; recommended: number } | null;
+  below: TuneEdge | null;
+  above: TuneEdge | null;
+  contract_gap: { message: string; min_sender_priority: number }[];
+}
+export type TuneSummary = Pick<Tune, 'id' | 'scenario' | 'component' | 'target' | 'simulated' | 'state' | 'started_at' | 'band' | 'runs_done'>;
+// ------------------------------------------------------------------ why (kernel trace)
+
+export interface WhyGroup {
+  message: string; verdict: string; process: string | null; priority: number | null; count: number;
+  example_seq: number; sentence: string; median_us: number | null;
+}
+export interface Why {
+  violation_seq: number;
+  message: string;
+  client: string;
+  server: string;
+  trace_us: number;
+  kernel_us: number;
+  deadline_us: number | null;
+  server_ran_us: number;
+  ready_us: number;
+  own_us: number;
+  verdict: 'preempted' | 'slow' | 'blocked';
+  sentence: string;
+  needs_priority: { component: string; above: number; process: string } | null;
+  lanes: {
+    from_us: number; to_us: number; end_us: number;
+    threads: { process: string; thread: string; role: 'client' | 'server' | 'other';
+      segments: { from_us: number; to_us: number; state: 'running' | 'ready'; priority: number }[] }[];
+  };
+}
+
+export interface TuneRequest { scenario: string; target: string; vary: string; repeat: number }
 
 /** Row of GET /api/runs, normalised by the API client (see api.ts `normaliseRun`). */
 export interface RunSummary {

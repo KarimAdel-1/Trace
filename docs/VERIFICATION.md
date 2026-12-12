@@ -2,11 +2,56 @@
 
 What has been run, where, and what the numbers mean.
 
-## Repeated runs, 2026-12-12
+**Where:** QNX 8.0.0 in QEMU 11.1 x86_64 on a Windows 11 laptop (Core i7-1165G7), started with
+[`run-qemu.ps1 -Headless`](../target/qemu/run-qemu.ps1). Each run lasts 5 s unless noted.
 
-QNX 8.0.0 in QEMU 11.1 x86_64, 2 vCPUs, software emulation, on a Windows 11 laptop (Core i7-1165G7).
-The host was running [`run-qemu.ps1 -Headless`](../target/qemu/run-qemu.ps1). Each run lasts 5 s, and all 92 ran
-in one boot of the target. One line per run is in
+## Repeatable runs, 2026-12-12 (current setup)
+
+One virtual CPU, with guest time counted in executed instructions (`-icount`) instead of following the PC's
+clock. If Windows pauses QEMU, QNX does not see the pause. One line per run is in
+[`evidence/qnx-repeatable-runs-2026-12-12.txt`](evidence/qnx-repeatable-runs-2026-12-12.txt).
+
+| Scenario | Expected | Got it | Detail (range over the runs) |
+|---|---|---|---|
+| `nominal` | PASS | 20 of 20 | Worst `BRAKE_ACK` 3.6 to 4.6 ms (limit 5). See the note below |
+| `priority_inversion` | FAIL | 20 of 20 | 3 or 4 late `BRAKE_ACK`s, worst 11.1 to 14.2 ms; `prio.min` on 473 or 474 `BRAKE_REQ`s |
+| `priority_overcorrected` | FAIL | 20 of 20 | 236 late `RADAR_ACK`s, worst 3.6 to 3.7 ms (limit 2). No late `BRAKE_ACK` |
+| `priority_fixed` | PASS | 20 of 20 | Worst `BRAKE_ACK` 3.6 to 4.5 ms, worst `RADAR_ACK` 0.06 ms |
+| `clamp_bug` | FAIL | 5 of 5 | 26 `field.range` |
+| `protocol_skip_init` | FAIL | 5 of 5 | 295 `protocol.order` |
+| `stubbed_brake` | PASS | 5 of 5 | The agent served `brake_ctrl` |
+| `fault_injection` | PASS | 5 of 5 | The injected 7 ms delay was detected, as one late reply |
+
+**A note on `nominal`.** With its earlier settings (`fusion` at 20, no kernel trace) it passed 18 of 20. Each failure
+was one reply of about 13.3 ms. A thread of the QNX network stack, `io-sock`'s `pf purge`, runs at priority 21 and
+held the CPU for more than 2 ms in 16 of 40 kernel traces, for up to 9.24 ms. We moved `fusion` to 22, above
+it, and turned the kernel trace on so that any late reply can be explained. This fits the failures, but we have not
+proven that it caused them: neither failure was traced, and 25 traced runs at priority 20 all passed.
+
+### Finding the priority: `trace tune`
+
+`trace tune priority_inversion` on the same target took 36 runs and 2 min 41 s. It reported 31 to 34 as safe and
+recommended 32. At 30 and below `BRAKE_REQ` replies were late; at 35 and above `RADAR_FRAME` replies were. The
+contract asks for 15. The worst reply at every priority is in
+[`evidence/qnx-tune-2026-12-12.txt`](evidence/qnx-tune-2026-12-12.txt).
+
+### Finding the cause: `trace why`
+
+Output for two runs: [`evidence/qnx-why-2026-12-12.txt`](evidence/qnx-why-2026-12-12.txt).
+
+- **Same delay, measured twice.** The kernel trace and Trace's own recording agree within about 6 µs on each late
+  reply, for example 12,066 and 12,072 µs.
+- **Same events as QNX's tool.** Trace reads the `.kev` file itself. On one trace, its 120,316 thread events match the output
+  of `traceprinter` exactly.
+- **Trace's own load is part of the wait.** `trace-agent` took 1.0 to 1.9 ms of the late replies in that file, on this
+  emulated CPU. All three would still have missed its deadline without it.
+
+## Earlier repeated runs, 2026-12-12 (PC clock)
+
+These runs used 2 virtual CPUs and guest time that follows the PC's clock, which is what `run-qemu.ps1 -HostClock` does now.
+They are the reason for the change above.
+
+All 92 ran in one boot of the target. One line per run is in
 [`evidence/qnx-runs-2026-12-12.txt`](evidence/qnx-runs-2026-12-12.txt).
 
 | Scenario | Expected | Got it | Detail (range over the runs) |
@@ -21,8 +66,8 @@ in one boot of the target. One line per run is in
 | `fault_injection` | PASS | 3 of 3 | The injected delay was detected |
 
 **Reading the 16 of 20.** The broken configurations fail every time, by a wide margin. The configurations
-that should pass sometimes miss a deadline by one reply. We attribute that to the emulator: a software-emulated
-CPU shares a laptop with everything else running on it. That has not been confirmed on hardware.
+that should pass sometimes miss a deadline by one reply, because a software-emulated CPU shares a laptop with
+everything else running on it. With instruction-counted time, the same `priority_fixed` configuration passes 20 of 20.
 
 **Two problems these runs exposed, both fixed:**
 
@@ -57,7 +102,7 @@ emulated**, not hardware measurements. Counts are per 5 s run.
 | `.kev` opened in the System Profiler GUI | _not yet done_ | _not yet done_ |
 | Worst `BRAKE_ACK`, inversion vs fixed | 10.4–12.0 ms vs 4.3–4.8 ms (emulated timing) | _not yet run_ |
 
-Before the priority scenarios used `brake_ctrl -w 2500`, the 3 ms default work left so little
+Before the priority scenarios used `brake_ctrl -w 2500` (now 2200), the 3 ms default work left so little
 slack that `priority_fixed` passed only 2 of 3 runs, failing once on a single 5.23 ms reply:
 emulator jitter, not a priority effect.
 
@@ -73,8 +118,10 @@ emulator jitter, not a priority effect.
 - **Emulated timing.** QEMU without hardware acceleration emulates the CPU, so latencies such as
   "worst `BRAKE_ACK` 4.07 ms" describe that emulator, not a real ECU. The verdicts come from the
   real QNX scheduler and kernel, but hardware numbers need hardware.
-- **AI assist, live, 2026-12-12:** one explanation and one contract draft against the OpenAI API. The
-  explanation cited only events in its evidence pack but did not name the root cause. The draft
+- **AI assist, live, 2026-12-12:** three explanations and one contract draft against the OpenAI API. The first
+  explanation cited only real events but did not name the root cause, because its evidence covered one service.
+  We then added the kernel schedule and the other components' priorities. The next two explanations, one for the inversion and
+  one for the over-correction, both named the true cause, and no citation had to be dropped. The draft
   compiled on the first attempt with one warning, but placed the message type at offset 0 when the header
   has it at offset 6. The automated tests use a fake client.
 - **Not yet done:** any run on a Raspberry Pi 5 (aarch64le is build-only), and opening a `.kev` in the

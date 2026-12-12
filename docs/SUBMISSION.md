@@ -12,8 +12,7 @@ Trace
 
 ## Tagline
 
-Contract-based integration validation for QNX 8.0: declare how components talk, check it on the
-target, keep the evidence, and turn every failure into a regression test.
+Which reply was late, which thread made it late, and which priority fixes it. Measured on QNX 8.0.
 
 ## Category
 
@@ -32,10 +31,25 @@ means a low-priority client can make a high-priority service slow, and the failu
 when the whole system is integrated and loaded.
 
 QNX already gives developers excellent inspection tools: Momentics, System Profiler, the VS Code
-Toolkit. They show what happened. We wanted a tool that states what *should* happen at the
-integration level, checks it automatically on the target, and keeps the proof.
+Toolkit. They show everything the kernel did, and you look for the problem. Finding one late message among a
+hundred thousand kernel events takes time and experience, and so does choosing the new priority. We wanted a tool
+that knows what *should* happen between components, goes straight to the request that broke it, and
+measures the fix.
 
 ## What it does
+
+Trace answers three questions, with one command or one button each:
+
+- **What broke? (`trace run`)** Trace checks every message between your unmodified processes against a contract, on
+  the target.
+- **Why? (`trace why`)** For a late reply, Trace reads the QNX kernel trace itself and names the thread that had the CPU, at
+  what priority, and where that priority came from. For example: "cpu_hog had the CPU at priority 30 for
+  7.10 ms, while brake_ctrl was ready to run at priority 10. brake_ctrl runs at 10 here because it inherits the
+  priority of fusion, which sent the request."
+- **What fixes it? (`trace tune`)** Trace runs the system at different priorities, checks every contract each time, and
+  reports the range that works. On our demo, 36 runs took under 3 minutes: 31 to 34 is safe, and both sides break.
+
+Underneath:
 
 - **Contracts.** One YAML file per service describes its messages: type ids, byte layout, field
   constraints (`eq`, `range`, `oneof`, `monotonic`), sizes, reply type and deadline, minimum
@@ -55,8 +69,8 @@ integration level, checks it automatically on the target, and keeps the proof.
   present and passes once it is fixed.
 - **Trace Studio.** A local web app with a live swimlane timeline, latency-against-deadline bars,
   a violation inspector with raw and decoded bytes, run history and an HTML evidence report.
-- **Optional AI assist.** An OpenAI model drafts contracts from requirements or C headers and explains
-  violations. Every claim must cite evidence events, and the citations are checked by code. The
+- **Optional AI assist.** An OpenAI model drafts contracts from requirements or C headers, and explains
+  violations from the kernel schedule Trace measured. Every claim must cite evidence events, and the citations are checked by code. The
   AI never decides pass or fail.
 
 The demo is a fictional brake-by-wire system, run on a real QNX 8.0 kernel (QEMU x86_64), in
@@ -64,15 +78,18 @@ three acts:
 
 1. With `fusion` at priority 10 and a priority-30 CPU hog, `brake_ctrl` inherits priority 10, gets
    preempted, and its acknowledgement misses the 5 ms contract deadline. Trace reports
-   `timing.reply_within` and `prio.min` with evidence (20 of 20 runs: 4 to 11 late replies per 5 s
-   run, the worst 9.9 to 15.2 ms).
+   `timing.reply_within` and `prio.min` with evidence (20 of 20 runs: 3 or 4 late replies per 5 s
+   run, the worst 11.1 to 14.2 ms).
 2. The obvious fix, `fusion` at priority 40, meets the brake deadline. But `brake_ctrl` now does its
-   work at 40, above radar's 35, starving fusion's radar handler: 64 to 117 radar acknowledgements
+   work at 40, above radar's 35, starving fusion's radar handler: 236 radar acknowledgements
    per run miss their 2 ms deadline (20 of 20 runs). Trace found this on the real kernel; our own plan
    had assumed 40 was the fix. The failure moved to another interface, and only a contract on every
    interface shows it.
-3. `fusion` at priority 32, above the hog and below radar, passes in 16 of 20 runs. The other
-   four each had one brake acknowledgement between 5.07 and 5.31 ms, which we attribute to the emulator.
+3. `trace tune` searches for the answer instead of guessing it, and recommends 32. At 32, above the hog and
+   below radar, 20 of 20 runs pass. It also reports that our contract was wrong: we had asked for 15, and 31 is needed.
+
+One result surprised us. In one run the worst reply was not caused by our CPU hog. Trace named `io-sock`'s
+`pf purge`, a thread of the QNX network stack that held the CPU for 9.24 ms at priority 21. We had not known it was there.
 
 Timings come from QEMU's software emulation, so they are not hardware numbers; the verdicts come
 from the real QNX scheduler.
@@ -93,10 +110,13 @@ from the real QNX scheduler.
   agent protocol.
 - **Studio (React + TypeScript + Vite):** built once and shipped inside the Python package, so
   users need no Node.
+- **Kernel-trace analysis (Python, no SDP tools):** a reader for QNX `.kev` files, whose thread events match
+  `traceprinter`'s output exactly on a real trace. The markers Trace writes into the trace tie its clock to the
+  kernel's, which is how it finds the late request on the kernel timeline.
 - **AI (OpenAI, Responses API):** structured JSON output, a bounded evidence pack, and a validation
   pass that drops citations outside the pack and downgrades uncited hypotheses.
 - **Verification without hardware:** a parity test runs the same observations through the C
-  engine and the Python simulator's checker and requires identical events. CI runs 346 Python
+  engine and the Python simulator's checker and requires identical events. CI runs 398 Python
   tests, the engine suite, a strict syntax check of all QNX sources and the Studio build.
 - **A real QNX 8.0 target on any Windows PC:** an `mkifs` buildfile for a RAM-only QNX 8.0 boot
   image (kernel, PCI, virtio networking via io-sock, serial shell, `tracelogger`, the agent, shim
@@ -119,9 +139,12 @@ from the real QNX scheduler.
   documented the one deliberate suppression (`-Wno-format-truncation`).
 - **Getting QNX to boot under QEMU on Windows.** `io-sock` needs `/dev/random`, which needs
   `qcrypto` with its OpenSSL 3 provider in the image. WHPX acceleration does not work (QNX startup
-  reports no usable LAPIC timer and no system clock), and `-icount` made timing far worse, so the
-  image runs under software emulation. With one vCPU even the nominal scenario missed deadlines,
-  because the agent's drain thread competes for the CPU; two vCPUs fixed that.
+  reports no usable LAPIC timer and no system clock), so the image runs under software emulation.
+- **Results that changed with the laptop's load.** When guest time followed the PC's clock, our correct configuration
+  failed 4 of 20 runs because Windows had paused QEMU. Guest time now counts executed instructions, and the same configuration
+  passes 20 of 20.
+- **Being honest about our own cost.** Recording messages takes CPU time too. `trace why` counts Trace's own threads
+  separately: on the emulated CPU they took 1 to 2 ms of each late reply we examined.
 - **Our own fix was wrong.** The plan said fusion at priority 40 fixes the inversion. On the real
   kernel, Trace showed it breaks the radar deadline instead. The right answer, 32, sits between the
   hog and radar.
@@ -132,6 +155,8 @@ from the real QNX scheduler.
 
 - The defect in the demo is real QNX behaviour, priority inheritance, not a contrived bug, and a
   one-line contract (`min_sender_priority: 15`) catches its cause, not only its symptom.
+- Trace goes from "this reply was late" to the thread responsible, with no one reading a kernel trace by hand. Its
+  delay and the kernel's agree within about 6 microseconds.
 - On a real QNX 8.0 kernel, Trace caught a mistake in our own fix: raising the priority moved the
   failure to the radar interface. Every demo scenario gives its expected verdict on QNX 8.0.
 - Pass/fail is fully deterministic and every verdict line carries the event numbers that decided
@@ -158,7 +183,7 @@ from the real QNX scheduler.
   latencies, not emulated ones.
 - Open the `.kev` traces in System Profiler and document the views that line up with Trace's
   markers.
-- Give the AI assist evidence from related services, so it can find causes that cross an interface.
+- Tune several components at once, and more than priority: work budgets, periods and CPU affinity.
 - Contracts generated from existing resource-manager and message headers in bulk.
 - A Momentics / VS Code Toolkit integration that opens the `.kev` at the timestamp of a selected
   violation.
@@ -175,8 +200,8 @@ from the real QNX scheduler.
 
 Trace is a tool for QNX developers. Its host side (CLI, Studio, evidence store, reports,
 simulator) runs on Windows, Linux and macOS and drives a small agent on the QNX target over TCP.
-It targets the integration phase, which existing QNX tools inspect but do not specify or check,
-and it is designed to sit next to Momentics, System Profiler and the VS Code Toolkit rather than
+It covers the integration phase: stating how components should talk, checking it, and explaining
+what broke it. It is designed to sit next to Momentics, System Profiler and the VS Code Toolkit rather than
 replace them.
 
 ## Links
@@ -190,11 +215,11 @@ replace them.
 
 Everything on the host is built and tested, and the CI workflow runs the same checks. The target
 programs build with QNX SDP 8.0 `qcc` for x86_64 and aarch64le with 0 errors and 0 warnings. On
-QNX 8.0.0 under QEMU x86_64 (2 vCPUs, software emulation), every demo scenario ran with its
+QNX 8.0.0 under QEMU x86_64 (1 vCPU, software emulation, instruction-counted time), every demo scenario ran with its
 expected verdict on 2026-12-12: `nominal`, `stubbed_brake`, `fault_injection` and
 `priority_fixed` pass; `priority_inversion`, `priority_overcorrected`, `clamp_bug` and
 `protocol_skip_init` fail with the expected rules; over 20 runs each, the two
-broken configurations failed every time and the fixed one passed 16. Kernel traces were captured and Trace's markers confirmed in them with
+broken configurations failed every time and the fixed one passed every time. Kernel traces were captured and Trace's markers confirmed in them with
 `traceprinter`. QEMU timings are emulated, not hardware measurements. Not yet done: a Raspberry
 Pi 5 run (aarch64le is build-only), and opening a trace in the System Profiler GUI.
 Simulator output is labelled SIMULATED wherever it appears. The brake-by-wire system is fictional;

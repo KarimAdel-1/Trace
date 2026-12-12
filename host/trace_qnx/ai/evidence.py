@@ -18,6 +18,7 @@ DEFAULT_WINDOW_MS = 100.0
 MAX_CONTEXT_EVENTS = 60
 MAX_OTHER_VIOLATIONS = 10
 MAX_CITED_EVENTS = 24
+MAX_DURING_WAIT = 24
 MAX_COMPONENT_EVENTS = 24
 MAX_MARK_FAULT_EVENTS = 20
 FULL_PAYLOAD_HEX = 512        # 256 bytes, the protocol maximum
@@ -247,6 +248,47 @@ def latency_stats(events: list[dict[str, Any]], service: str | None, msg_id: str
     }
 
 
+def during_wait(events: list[dict[str, Any]], violation: dict[str, Any]) -> tuple[dict[str, Any], list[dict]] | None:
+    """What the rest of the system did while the client waited for a late reply.
+
+    The cause of a late reply is often traffic on another service, which a window on the violated
+    service alone cannot show. Returns the description and the events of other services between the
+    request and its reply, oldest first.
+    """
+    cited = {s for s in violation.get("evidence") or [] if isinstance(s, int)}
+    request = next((e for e in events if _seq(e) in cited and e.get("kind") == "msg"), None)
+    if request is None:
+        return None
+    reply = next((e for e in events if e.get("kind") == "reply" and e.get("corr") == request.get("corr")
+                  and e.get("service") == request.get("service")), None)
+    if reply is None:
+        return None
+    t_req, t_rep = _t_ns(request), _t_ns(reply)
+    inside = [e for e in events if e.get("kind") in ("msg", "reply", "fault", "stub_reply")
+              and e.get("service") != request.get("service") and t_req <= _t_ns(e) <= t_rep]
+    src = request.get("src") if isinstance(request.get("src"), dict) else {}
+    info = {"request_seq": _seq(request), "reply_seq": _seq(reply), "waiting_component": src.get("comp"),
+            "waiting_priority": src.get("prio"), "wait_us": round((t_rep - t_req) / 1000, 1)}
+    return info, inside
+
+
+def priority_landscape(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every priority known to be in use, highest first, with where Trace learned it."""
+    rows: set[tuple[int, str, str]] = set()
+    for c in components:
+        name, args = str(c.get("comp")), c.get("args") or []
+        for prio in c.get("observed_send_priorities") or []:
+            rows.add((prio, name, "observed on its messages"))
+        if c.get("observed_send_priorities"):
+            continue
+        own = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "-p" and str(args[i + 1]).isdigit()), None)
+        if own is not None:
+            rows.add((int(own), name, "its -p argument"))
+        elif isinstance(c.get("launch_priority"), int):
+            rows.add((c["launch_priority"], name, "launch configuration"))
+    return [{"priority": p, "component": n, "source": s} for p, n, s in sorted(rows, key=lambda r: (-r[0], r[1]))]
+
+
 # --------------------------------------------------------------------------- pack
 
 
@@ -306,6 +348,19 @@ def build_evidence_pack(
     window = sorted(candidates[:max_context], key=lambda e: _seq(e) or 0)
     included.update(_seq(e) for e in window)  # type: ignore[misc]
 
+    # 2b. Everything other services did while the client waited, so the cause can be outside the service.
+    wait = during_wait(events, violation)
+    if wait is not None:
+        info, inside = wait
+        if len(inside) > MAX_DURING_WAIT:
+            truncated = True
+            notes.append(f"{len(inside) - MAX_DURING_WAIT} more events during the wait were omitted")
+            inside = inside[:MAX_DURING_WAIT]
+        included.update(_seq(e) for e in inside)  # type: ignore[misc]
+        wait_payload = {**info, "events_on_other_services": [compact_event(e) for e in inside]}
+    else:
+        wait_payload = None
+
     # 3. Other violations near in time (any service) - often the same root cause.
     others = [e for e in events if e.get("kind") == "violation" and _seq(e) != violation_seq]
     others.sort(key=lambda e: (abs(_t_ns(e) - t0), _seq(e)))
@@ -326,6 +381,7 @@ def build_evidence_pack(
     run_start = next((e for e in events if e.get("kind") == "run_start"), None)
     simulated = bool(run.get("simulated")) or any(e.get("simulated") is True for e in events[:5])
 
+    components = component_priorities(run, events)
     payload: dict[str, Any] = {
         "run": {
             "run_id": run.get("run_id"),
@@ -344,7 +400,9 @@ def build_evidence_pack(
         "other_violations": [compact_event(e) for e in others],
         "scenario_events": [compact_event(e) for e in sorted(comp_events + scenario_events + boundary,
                                                              key=lambda e: _seq(e) or 0)],
-        "components": component_priorities(run, events),
+        "during_wait": wait_payload,
+        "components": components,
+        "priority_landscape": priority_landscape(components),
         "derived": {
             "note": "Computed deterministically by Trace from all events in the run.",
             "latency": latency_stats(events, service, violation.get("msg_id")),

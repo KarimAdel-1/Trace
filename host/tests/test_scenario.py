@@ -200,8 +200,8 @@ def test_example_scenarios_compile_against_example_contracts(example_ws):
                                "message": "BRAKE_REQ", "value": 7000, "count": 1, "field": None}
     assert {"kind": "violation", "rule": "timing.reply_within", "message": "BRAKE_REQ", "value": None} in fi["expect"]
     clamp = example_ws.scenario("clamp_bug").result.model
-    assert clamp["launch"][1]["args"] == ["--clamp-bug"]
+    assert clamp["launch"][1]["args"] == ["-p", "22", "--clamp-bug"]
     skip = example_ws.scenario("protocol_skip_init").result.model
-    assert skip["launch"][1]["args"] == ["--skip-init"]
+    assert skip["launch"][1]["args"] == ["-p", "22", "--skip-init"]
     for s in example_ws.scenarios():
         assert all(l["path"] == f"/tmp/trace/{l['component']}" for l in s.result.model["launch"])

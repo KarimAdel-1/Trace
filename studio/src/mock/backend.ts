@@ -6,11 +6,13 @@
 import { ApiError, type TraceApi, type StreamHandlers } from '../api';
 import type {
   AiDraft, AiExplanation, CompileResult, ContractDetail, ContractSummary, StreamEvent, RegressionResult,
-  RunDetail, RunSummary, ScenarioDetail, ScenarioSummary, Status, Target, Verdict, ViolationEvent,
+  RunDetail, RunSummary, ScenarioDetail, ScenarioSummary, Status, Target, Tune, TuneRequest, TuneSummary, Verdict,
+  ViolationEvent, Why, WhyGroup,
 } from '../types';
 import { compileContractYaml } from './compile';
 import { MOCK_CONTRACTS, MOCK_SCENARIOS, scenarioKst, scenarioYaml, type MockScenarioSpec } from './fixtures';
 import { evaluateVerdict, generateRun, runEndEvent } from './sim';
+import { advanceMockTune, newMockTune } from './tune';
 
 interface MockRun {
   summary: RunSummary;
@@ -35,6 +37,7 @@ class MockApi implements TraceApi {
   private scenariosList: MockScenarioSpec[] = [...MOCK_SCENARIOS];
   private runsById = new Map<string, MockRun>();
   private counter = 0;
+  private tunesById = new Map<string, { doc: Tune; startedPerf: number }>();
 
   constructor() {
     // Seed history: a few completed runs, newest first in listings.
@@ -63,6 +66,9 @@ class MockApi implements TraceApi {
         spec, planned: events, released: events, verdict, startedPerf: 0, listeners: new Set(), timer: null,
       });
     }
+    const tune = newMockTune('tune-fusion-seed', 'priority_inversion_under_load', 'fusion', 3, now - 20 * 60_000);
+    advanceMockTune(tune, Infinity, this.tuneRun);
+    this.tunesById.set(tune.id, { doc: tune, startedPerf: 0 });
   }
 
   private spec(name: string): MockScenarioSpec {
@@ -130,7 +136,7 @@ class MockApi implements TraceApi {
   async scenario(name: string): Promise<ScenarioDetail> {
     await delay(80);
     const s = this.spec(name);
-    return { name, yaml: scenarioYaml(s), kst: scenarioKst(s) };
+    return { name, yaml: scenarioYaml(s), kst: scenarioKst(s), components: ['brake_ctrl', 'fusion', 'radar', ...(s.hog ? ['cpu_hog'] : [])] };
   }
 
   async startRun(scenario: string, target: string): Promise<{ run_id: string }> {
@@ -259,6 +265,57 @@ class MockApi implements TraceApi {
     // A mock .kev: header text only; real traces come from tracelogger on the target.
     const blob = new Blob([`TRACE-MOCK-KEV run=${id}\nThis placeholder stands in for a tracelogger .kev in mock mode.\n`], { type: 'application/octet-stream' });
     return URL.createObjectURL(blob);
+  }
+
+  /** Mock tunes link to the seeded run that shows the same outcome. */
+  private tuneRun = (safe: boolean): string => {
+    const want = safe ? 'regress_priority' : 'priority_inversion';
+    return [...this.runsById.keys()].find((k) => k.startsWith(want)) ?? '';
+  };
+
+  async why(): Promise<Why> {
+    throw new ApiError('mock runs are simulated, so there is no kernel trace', 404);
+  }
+
+  async whySummary(): Promise<WhyGroup[]> {
+    throw new ApiError('mock runs are simulated, so there is no kernel trace', 404);
+  }
+
+  async tunes(): Promise<TuneSummary[]> {
+    await delay(80);
+    return [...this.tunesById.values()].map((t) => structuredClone(t.doc)).sort((a, b) => b.started_at.localeCompare(a.started_at));
+  }
+
+  async tune(id: string): Promise<Tune> {
+    await delay(60);
+    const t = this.tunesById.get(id);
+    if (!t) throw new ApiError(`unknown tune '${id}'`, 404);
+    if (t.doc.state === 'running') advanceMockTune(t.doc, Math.floor((performance.now() - t.startedPerf) / 600), this.tuneRun);
+    return structuredClone(t.doc);
+  }
+
+  async startTune(req: TuneRequest): Promise<{ tune_id: string }> {
+    await delay(150);
+    if (req.target !== 'sim') throw new ApiError(`target ${req.target} is not reachable (connection refused)`, 502);
+    const id = `tune-${req.vary}-mock${++this.counter}`;
+    this.tunesById.set(id, { doc: newMockTune(id, req.scenario, req.vary, req.repeat, Date.now()), startedPerf: performance.now() });
+    return { tune_id: id };
+  }
+
+  async stopTune(id: string): Promise<{ ok: boolean }> {
+    const t = this.tunesById.get(id);
+    if (t?.doc.state === 'running') t.doc.state = 'stopped';
+    return { ok: Boolean(t) };
+  }
+
+  async saveTune(id: string): Promise<{ name: string; path: string }> {
+    const t = (await this.tune(id));
+    const name = `tuned_${t.scenario}_${t.component}_${t.band?.recommended}`;
+    if (!this.scenariosList.some((s) => s.name === name)) {
+      this.scenariosList.push({ ...this.spec(t.scenario), name, is_regression: true, fusionPrio: t.band?.recommended ?? 32,
+        path: `regressions/${name}.yaml`, description: `${t.component} at priority ${t.band?.recommended}, chosen by trace tune` });
+    }
+    return { name, path: `regressions/${name}.yaml` };
   }
 
   async explain(runId: string, violationSeq: number): Promise<AiExplanation> {

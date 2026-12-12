@@ -188,6 +188,7 @@ function IntroPanel({ hasRuns, storyScenario, starting, disabled, onRun }: {
           <li><b>Contracts</b><span>messages, deadlines, protocol</span></li>
           <li><b>Run</b><span>live traffic checked against them</span></li>
           <li><b>Evidence</b><span>click a violation for bytes and timing</span></li>
+          <li><b>Tune</b><span>find the priorities that meet every deadline</span></li>
         </ol>
       </div>
       <div className="intro-cta">

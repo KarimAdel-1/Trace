@@ -3,14 +3,14 @@
 # the hog can no longer preempt it, and the radar path (35) can still preempt brake work.
 # Compare priority_inversion (fusion 10: brake misses) and priority_overcorrected (fusion 40:
 # radar misses). Expected outcome: PASS, with the same load as both.
-# brake_ctrl -w 2500: 2.5 ms of actuator work per BRAKE_REQ (2.5 ms slack to the 5 ms deadline).
+# brake_ctrl -w 2200: 2.2 ms of actuator work per BRAKE_REQ (2.8 ms slack to the 5 ms deadline).
 scenario: priority_fixed
 description: fusion at prio 32 (between hog 30 and radar 35); every deadline met under load
 contracts: [radar_fusion, brake_ctrl]
 duration_ms: 5000
 trace: true
 launch:
-  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: ["-w", "2500"], priority: 20}
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: ["-w", "2200"], priority: 20}
   - {component: fusion,     path: /tmp/trace/fusion,     args: ["-p", "32"]}
   - {component: radar,      path: /tmp/trace/radar,      args: []}
   - {component: cpu_hog,    path: /tmp/trace/cpu_hog,    args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}

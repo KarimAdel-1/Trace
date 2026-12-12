@@ -1,0 +1,103 @@
+# Trace regression generated 2026-12-12 22:40:26Z from run priority_inversion-20261212-221807-a3c9 (scenario 'priority_inversion').
+# Observed violations: prio.min on BRAKE_REQ (seq 24, 30, 34, 40, 44, ...), timing.reply_within on BRAKE_REQ (seq 770, 881, 1526, 2283).
+# Same contracts, launch set, stubs and faults as the original run. It fails while the
+# defect is present and passes once it is fixed. Evidence: trace show priority_inversion-20261212-221807-a3c9
+scenario: regress_priority_inversion_a3c9
+description: "Regression for run priority_inversion-20261212-221807-a3c9: prio.min on BRAKE_REQ, timing.reply_within on BRAKE_REQ must not recur"
+contracts: [radar_fusion, brake_ctrl]
+duration_ms: 5000
+trace: true
+launch:
+  - {component: brake_ctrl, path: /tmp/trace/brake_ctrl, args: ["-w", "2200"], priority: 20}
+  - {component: fusion, path: /tmp/trace/fusion, args: ["-p", "10"]}
+  - {component: radar, path: /tmp/trace/radar, args: []}
+  - {component: cpu_hog, path: /tmp/trace/cpu_hog, args: ["-p", "30", "-b", "8", "-i", "500"], observe: false}
+stubs: []
+faults: []
+marks:
+  - {at_ms: 1000, label: "load phase begins"}
+# 76 recorded inputs from radar, from run start until every observed kind
+# of violation had occurred. The agent replays them bit-for-bit (comp trace-replay).
+# Opt in: change 'sends: []' to 'sends:',
+# uncomment the items below, and remove radar from launch.
+sends: []
+#  - {at_us: 260982, service: trace_demo/fusion, payload_hex: 011000000100000033331f4200002041}   # seq 20 RADAR_FRAME
+#  - {at_us: 280981, service: trace_demo/fusion, payload_hex: "011000000200000066661e4200002041"}   # seq 27 RADAR_FRAME
+#  - {at_us: 300981, service: trace_demo/fusion, payload_hex: 011000000300000099991d4200002041}   # seq 37 RADAR_FRAME
+#  - {at_us: 320982, service: trace_demo/fusion, payload_hex: 0110000004000000cccc1c4200002041}   # seq 47 RADAR_FRAME
+#  - {at_us: 340981, service: trace_demo/fusion, payload_hex: 0110000005000000ffff1b4200002041}   # seq 57 RADAR_FRAME
+#  - {at_us: 360981, service: trace_demo/fusion, payload_hex: 011000000600000032331b4200002041}   # seq 67 RADAR_FRAME
+#  - {at_us: 380981, service: trace_demo/fusion, payload_hex: 011000000700000065661a4200002041}   # seq 77 RADAR_FRAME
+#  - {at_us: 400981, service: trace_demo/fusion, payload_hex: "01100000080000009899194200002041"}   # seq 87 RADAR_FRAME
+#  - {at_us: 420981, service: trace_demo/fusion, payload_hex: 0110000009000000cbcc184200002041}   # seq 97 RADAR_FRAME
+#  - {at_us: 440983, service: trace_demo/fusion, payload_hex: 011000000a000000feff174200002041}   # seq 107 RADAR_FRAME
+#  - {at_us: 460899, service: trace_demo/fusion, payload_hex: 011000000b0000003133174200002041}   # seq 117 RADAR_FRAME
+#  - {at_us: 480981, service: trace_demo/fusion, payload_hex: 011000000c0000006466164200002041}   # seq 127 RADAR_FRAME
+#  - {at_us: 500899, service: trace_demo/fusion, payload_hex: 011000000d0000009799154200002041}   # seq 137 RADAR_FRAME
+#  - {at_us: 520900, service: trace_demo/fusion, payload_hex: 011000000e000000cacc144200002041}   # seq 147 RADAR_FRAME
+#  - {at_us: 540900, service: trace_demo/fusion, payload_hex: 011000000f000000fdff134200002041}   # seq 157 RADAR_FRAME
+#  - {at_us: 560981, service: trace_demo/fusion, payload_hex: "01100000100000003033134200002041"}   # seq 167 RADAR_FRAME
+#  - {at_us: 580982, service: trace_demo/fusion, payload_hex: "01100000110000006366124200002041"}   # seq 177 RADAR_FRAME
+#  - {at_us: 600981, service: trace_demo/fusion, payload_hex: "01100000120000009699114200002041"}   # seq 187 RADAR_FRAME
+#  - {at_us: 620985, service: trace_demo/fusion, payload_hex: 0110000013000000c9cc104200002041}   # seq 197 RADAR_FRAME
+#  - {at_us: 640983, service: trace_demo/fusion, payload_hex: 0110000014000000fcff0f4200002041}   # seq 207 RADAR_FRAME
+#  - {at_us: 660981, service: trace_demo/fusion, payload_hex: 01100000150000002f330f4200002041}   # seq 217 RADAR_FRAME
+#  - {at_us: 680981, service: trace_demo/fusion, payload_hex: "011000001600000062660e4200002041"}   # seq 227 RADAR_FRAME
+#  - {at_us: 700981, service: trace_demo/fusion, payload_hex: 011000001700000095990d4200002041}   # seq 237 RADAR_FRAME
+#  - {at_us: 720982, service: trace_demo/fusion, payload_hex: 0110000018000000c8cc0c4200002041}   # seq 247 RADAR_FRAME
+#  - {at_us: 740981, service: trace_demo/fusion, payload_hex: 0110000019000000fbff0b4200002041}   # seq 257 RADAR_FRAME
+#  - {at_us: 760981, service: trace_demo/fusion, payload_hex: 011000001a0000002e330b4200002041}   # seq 267 RADAR_FRAME
+#  - {at_us: 780982, service: trace_demo/fusion, payload_hex: 011000001b00000061660a4200002041}   # seq 277 RADAR_FRAME
+#  - {at_us: 800983, service: trace_demo/fusion, payload_hex: 011000001c0000009499094200002041}   # seq 287 RADAR_FRAME
+#  - {at_us: 820981, service: trace_demo/fusion, payload_hex: 011000001d000000c7cc084200002041}   # seq 297 RADAR_FRAME
+#  - {at_us: 840981, service: trace_demo/fusion, payload_hex: 011000001e000000faff074200002041}   # seq 307 RADAR_FRAME
+#  - {at_us: 860982, service: trace_demo/fusion, payload_hex: 011000001f0000002d33074200002041}   # seq 317 RADAR_FRAME
+#  - {at_us: 880981, service: trace_demo/fusion, payload_hex: "01100000200000006066064200002041"}   # seq 327 RADAR_FRAME
+#  - {at_us: 900981, service: trace_demo/fusion, payload_hex: "01100000210000009399054200002041"}   # seq 337 RADAR_FRAME
+#  - {at_us: 920982, service: trace_demo/fusion, payload_hex: 0110000022000000c6cc044200002041}   # seq 347 RADAR_FRAME
+#  - {at_us: 940981, service: trace_demo/fusion, payload_hex: 0110000023000000f9ff034200002041}   # seq 357 RADAR_FRAME
+#  - {at_us: 960983, service: trace_demo/fusion, payload_hex: 01100000240000002c33034200002041}   # seq 367 RADAR_FRAME
+#  - {at_us: 980981, service: trace_demo/fusion, payload_hex: 01100000250000005f66024200002041}   # seq 377 RADAR_FRAME
+#  - {at_us: 1001015, service: trace_demo/fusion, payload_hex: "01100000260000009299014200002041"}   # seq 388 RADAR_FRAME
+#  - {at_us: 1020981, service: trace_demo/fusion, payload_hex: 0110000027000000c5cc004200002041}   # seq 398 RADAR_FRAME
+#  - {at_us: 1040983, service: trace_demo/fusion, payload_hex: 0110000028000000f0ffff4100002041}   # seq 408 RADAR_FRAME
+#  - {at_us: 1060981, service: trace_demo/fusion, payload_hex: 01100000290000005666fe4100002041}   # seq 418 RADAR_FRAME
+#  - {at_us: 1080981, service: trace_demo/fusion, payload_hex: 011000002a000000bcccfc4100002041}   # seq 428 RADAR_FRAME
+#  - {at_us: 1100983, service: trace_demo/fusion, payload_hex: 011000002b0000002233fb4100002041}   # seq 438 RADAR_FRAME
+#  - {at_us: 1120900, service: trace_demo/fusion, payload_hex: 011000002c0000008899f94100002041}   # seq 448 RADAR_FRAME
+#  - {at_us: 1140981, service: trace_demo/fusion, payload_hex: 011000002d000000eefff74100002041}   # seq 458 RADAR_FRAME
+#  - {at_us: 1160981, service: trace_demo/fusion, payload_hex: 011000002e0000005466f64100002041}   # seq 468 RADAR_FRAME
+#  - {at_us: 1180900, service: trace_demo/fusion, payload_hex: 011000002f000000baccf44100002041}   # seq 478 RADAR_FRAME
+#  - {at_us: 1200981, service: trace_demo/fusion, payload_hex: 01100000300000002033f34100002041}   # seq 488 RADAR_FRAME
+#  - {at_us: 1220981, service: trace_demo/fusion, payload_hex: 01100000310000008699f14100002041}   # seq 498 RADAR_FRAME
+#  - {at_us: 1240981, service: trace_demo/fusion, payload_hex: 0110000032000000ecffef4100002041}   # seq 508 RADAR_FRAME
+#  - {at_us: 1261018, service: trace_demo/fusion, payload_hex: 01100000330000005266ee4100002041}   # seq 517 RADAR_FRAME
+#  - {at_us: 1280900, service: trace_demo/fusion, payload_hex: 0110000034000000b8ccec4100002041}   # seq 528 RADAR_FRAME
+#  - {at_us: 1300900, service: trace_demo/fusion, payload_hex: 01100000350000001e33eb4100002041}   # seq 538 RADAR_FRAME
+#  - {at_us: 1320900, service: trace_demo/fusion, payload_hex: "01100000360000008499e94100002041"}   # seq 548 RADAR_FRAME
+#  - {at_us: 1340982, service: trace_demo/fusion, payload_hex: 0110000037000000eaffe74100002041}   # seq 558 RADAR_FRAME
+#  - {at_us: 1360981, service: trace_demo/fusion, payload_hex: "01100000380000005066e64100002041"}   # seq 568 RADAR_FRAME
+#  - {at_us: 1380983, service: trace_demo/fusion, payload_hex: 0110000039000000b6cce44100002041}   # seq 578 RADAR_FRAME
+#  - {at_us: 1400981, service: trace_demo/fusion, payload_hex: 011000003a0000001c33e34100002041}   # seq 588 RADAR_FRAME
+#  - {at_us: 1420981, service: trace_demo/fusion, payload_hex: 011000003b0000008299e14100002041}   # seq 598 RADAR_FRAME
+#  - {at_us: 1440981, service: trace_demo/fusion, payload_hex: 011000003c000000e8ffdf4100002041}   # seq 608 RADAR_FRAME
+#  - {at_us: 1460983, service: trace_demo/fusion, payload_hex: 011000003d0000004e66de4100002041}   # seq 618 RADAR_FRAME
+#  - {at_us: 1480982, service: trace_demo/fusion, payload_hex: 011000003e000000b4ccdc4100002041}   # seq 628 RADAR_FRAME
+#  - {at_us: 1500982, service: trace_demo/fusion, payload_hex: 011000003f0000001a33db4100002041}   # seq 638 RADAR_FRAME
+#  - {at_us: 1520981, service: trace_demo/fusion, payload_hex: 01100000400000008099d94100002041}   # seq 648 RADAR_FRAME
+#  - {at_us: 1540983, service: trace_demo/fusion, payload_hex: 0110000041000000e6ffd74100002041}   # seq 658 RADAR_FRAME
+#  - {at_us: 1560981, service: trace_demo/fusion, payload_hex: 01100000420000004c66d64100002041}   # seq 668 RADAR_FRAME
+#  - {at_us: 1580981, service: trace_demo/fusion, payload_hex: 0110000043000000b2ccd44100002041}   # seq 678 RADAR_FRAME
+#  - {at_us: 1600983, service: trace_demo/fusion, payload_hex: 01100000440000001833d34100002041}   # seq 688 RADAR_FRAME
+#  - {at_us: 1620981, service: trace_demo/fusion, payload_hex: 01100000450000007e99d14100002041}   # seq 698 RADAR_FRAME
+#  - {at_us: 1640981, service: trace_demo/fusion, payload_hex: 0110000046000000e4ffcf4100002041}   # seq 708 RADAR_FRAME
+#  - {at_us: 1660982, service: trace_demo/fusion, payload_hex: 01100000470000004a66ce4100002041}   # seq 718 RADAR_FRAME
+#  - {at_us: 1680982, service: trace_demo/fusion, payload_hex: 0110000048000000b0cccc4100002041}   # seq 728 RADAR_FRAME
+#  - {at_us: 1700981, service: trace_demo/fusion, payload_hex: 01100000490000001633cb4100002041}   # seq 738 RADAR_FRAME
+#  - {at_us: 1720981, service: trace_demo/fusion, payload_hex: 011000004a0000007c99c94100002041}   # seq 748 RADAR_FRAME
+#  - {at_us: 1740981, service: trace_demo/fusion, payload_hex: 011000004b000000e2ffc74100002041}   # seq 758 RADAR_FRAME
+#  - {at_us: 1761018, service: trace_demo/fusion, payload_hex: 011000004c0000004866c64100002041}   # seq 767 RADAR_FRAME
+expect:
+  - {no_violation: timing.reply_within, message: BRAKE_REQ}
+  - {no_violation: prio.min, message: BRAKE_REQ}
+  - {max_latency_us: 5000, message: BRAKE_REQ}
