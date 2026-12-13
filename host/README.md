@@ -62,6 +62,8 @@ CLI's scope.
 | `trace show <run> [-n N] [--all]` | Verdict with evidence seqs, violations grouped by rule, reply-latency percentiles vs deadline. `<run>` is an id, a unique prefix or `latest`. | 0 |
 | `trace why <run> [seq]` | Names the thread that had the CPU while a reply was late, or the process a blocked server waited for, from the run's kernel trace. Without `seq`, one example per cause. Needs a run on QNX with `trace: true`. | 0, 2 if it cannot answer |
 | `trace tune <scenario> [--vary COMPONENT[:FLAG]] [-t sim\|host:port] [--from N] [--to N] [--repeat N] [--save]` | Runs the scenario at different priorities of one component and reports the range that meets every contract. | 0 found, 1 no safe priority, 2 error |
+| `trace fix <scenario> [-t sim\|host:port] [--experiments N] [--repeat N] [--save]` | An AI model proposes priority changes; Trace runs each one and the contracts decide. Needs an OpenAI key. | 0 fixed or nothing to fix, 1 not fixed, 2 error |
+| `trace demo [-p PORT] [--no-open]` | Opens Studio on QNX runs recorded in the package. Needs no target and no key. | 0 |
 | `trace report <run> [-o FILE] [--open]` | Writes the HTML report (default `<ws>/.trace/reports/<run>.html`). | 0 |
 | `trace regress <run> [--name NAME]` | Writes `<ws>/regressions/<name>.yaml` from a failing run. | 0, 1 if nothing to regress |
 | `trace serve [--port 8787] [--open]` | Trace Studio and the HTTP API (PROTOCOL.md section 6). | |
@@ -97,6 +99,8 @@ and are enabled on Windows 10+ consoles through virtual-terminal processing.
 | `trace_qnx.kev` | Reader for QNX kernel trace files: thread states, priorities, names and user events, with no SDP tools needed. |
 | `trace_qnx.why` | Finds a late request in the kernel trace and explains where its time went. |
 | `trace_qnx.tune` | The priority search and its stored maps (`<ws>/.trace/tunes/`). |
+| `trace_qnx.fix` | The propose, run, measure loop behind `trace fix`, its rules and its stored documents (`<ws>/.trace/fixes/`). |
+| `trace_qnx.demo` | Makes and opens the recording behind `trace demo`. |
 | `trace_qnx.regress` | Failing run to regression YAML (see below). |
 | `trace_qnx.report` | Standalone HTML report: inline CSS and SVG, light and print friendly. |
 | `trace_qnx.cli` | The `trace` command (argparse, no external CLI libraries). |

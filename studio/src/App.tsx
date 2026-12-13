@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
-  CircleHelp, FileCode2, FlaskConical, Gauge, History, Keyboard, Moon, Play, SlidersHorizontal, Sun, Unplug,
+  CircleHelp, FileCode2, FlaskConical, Gauge, History, Keyboard, Moon, Play, SlidersHorizontal, Sparkles, Sun, Unplug,
 } from 'lucide-react';
 import { MOCK_MODE } from './api';
 import { AppProvider, useApp, useTheme } from './lib/appContext';
@@ -14,6 +14,7 @@ import { RunsPage } from './views/Runs';
 import { RunDetailPage } from './views/RunDetail';
 import { ScenariosPage } from './views/Scenarios';
 import { TunePage } from './views/Tune';
+import { FixPage } from './views/Fix';
 
 export function App() {
   return (
@@ -30,8 +31,9 @@ const NAV: { key: Route['name']; label: string; icon: ReactNode; route: Route; k
   { key: 'contracts', label: 'Contracts', icon: <FileCode2 size={16} />, route: { name: 'contracts' }, kbd: '2' },
   { key: 'run', label: 'Run', icon: <Play size={16} />, route: { name: 'run' }, kbd: '3' },
   { key: 'tune', label: 'Tune', icon: <SlidersHorizontal size={16} />, route: { name: 'tune' }, kbd: '4' },
-  { key: 'runs', label: 'Run history', icon: <History size={16} />, route: { name: 'runs' }, kbd: '5' },
-  { key: 'scenarios', label: 'Scenarios', icon: <FlaskConical size={16} />, route: { name: 'scenarios' }, kbd: '6' },
+  { key: 'fix', label: 'Fix with AI', icon: <Sparkles size={16} />, route: { name: 'fix' }, kbd: '5' },
+  { key: 'runs', label: 'Run history', icon: <History size={16} />, route: { name: 'runs' }, kbd: '6' },
+  { key: 'scenarios', label: 'Scenarios', icon: <FlaskConical size={16} />, route: { name: 'scenarios' }, kbd: '7' },
 ];
 
 function Shell() {
@@ -45,8 +47,9 @@ function Shell() {
     '2': () => navigate({ name: 'contracts' }),
     '3': () => navigate(liveRunId ? { name: 'run', runId: liveRunId } : { name: 'run' }),
     '4': () => navigate({ name: 'tune' }),
-    '5': () => navigate({ name: 'runs' }),
-    '6': () => navigate({ name: 'scenarios' }),
+    '5': () => navigate({ name: 'fix' }),
+    '6': () => navigate({ name: 'runs' }),
+    '7': () => navigate({ name: 'scenarios' }),
     t: toggleTheme,
     '?': () => setHelp(true),
   });
@@ -95,7 +98,7 @@ function Shell() {
         <header className="topbar">
           <Crumbs route={route} />
           <div className="topbar-right">
-            {simOnly && <SimBadge />}
+            {status?.recorded ? <span className="badge badge-neutral" title={status.recorded}>Recorded on QNX 8.0</span> : simOnly && <SimBadge />}
             {statusError && <span className="badge badge-fail" title={statusError}><Unplug size={11} /> Host unreachable</span>}
             <button className="icon-btn" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme (T)`} title="Toggle theme (T)">
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
@@ -121,6 +124,7 @@ function Page({ route }: { route: Route }) {
     case 'runDetail': return <RunDetailPage runId={route.runId} />;
     case 'scenarios': return <ScenariosPage name={route.name2} />;
     case 'tune': return <TunePage id={route.id} initialScenario={route.scenario} />;
+    case 'fix': return <FixPage id={route.id} initialScenario={route.scenario} />;
   }
 }
 
@@ -144,6 +148,10 @@ function Crumbs({ route }: { route: Route }) {
       parts.push(route.id ? <a key="t" href="#/tune">Tune</a> : <b key="t">Tune</b>);
       if (route.id) parts.push(<span key="s" className="sep">/</span>, <b key="i" className="mono">{route.id}</b>);
       break;
+    case 'fix':
+      parts.push(route.id ? <a key="f" href="#/fix">Fix with AI</a> : <b key="f">Fix with AI</b>);
+      if (route.id) parts.push(<span key="s" className="sep">/</span>, <b key="i" className="mono">{route.id}</b>);
+      break;
     case 'scenarios':
       parts.push(route.name2 ? <a key="sc" href="#/scenarios">Scenarios</a> : <b key="sc">Scenarios</b>);
       if (route.name2) parts.push(<span key="s" className="sep">/</span>, <b key="i" className="mono">{route.name2}</b>);
@@ -160,7 +168,7 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     <Dialog title="Keyboard shortcuts" onClose={onClose} icon={<Keyboard size={16} />}>
       <div className="shortcuts">
         <h4>Navigation</h4>
-        {sc('Overview', '1')}{sc('Contracts', '2')}{sc('Run console', '3')}{sc('Tune', '4')}{sc('Run history', '5')}{sc('Scenarios', '6')}
+        {sc('Overview', '1')}{sc('Contracts', '2')}{sc('Run console', '3')}{sc('Tune', '4')}{sc('Fix with AI', '5')}{sc('Run history', '6')}{sc('Scenarios', '7')}
         {sc('Toggle theme', 'T')}{sc('This help', '?')}
         <h4>Run console &amp; run detail</h4>
         {sc('Start run', 'R')}{sc('Stop run', 'S')}

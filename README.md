@@ -8,7 +8,7 @@
 <p align="center">
   <b>Contract testing for QNX 8.0 message passing.</b><br>
   Trace shows which reply was late, names the thread that made it late,<br>
-  and measures the priority that fixes it.
+  and lets an AI propose fixes that have to pass on a real QNX kernel.
 </p>
 
 <p align="center">
@@ -22,6 +22,7 @@
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#the-demo-a-fix-that-breaks-something-else">Demo</a> ·
+  <a href="#fix-with-ai-proposed-by-a-model-proved-on-qnx">Fix with AI</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#run-it-on-qnx">Run it on QNX</a> ·
   <a href="docs/ARCHITECTURE.md">Docs</a>
@@ -43,13 +44,14 @@ When an assumption breaks, every component still passes its own tests. The failu
 under load, as a timing problem nobody can reproduce. Then someone opens a kernel trace with a hundred
 thousand events, looks for the cause, and picks a new priority by experience.
 
-Trace turns that into three commands:
+Trace turns that into four commands:
 
 | Question | Command | Answer on the demo system |
 |---|---|---|
 | What broke? | `trace run` | 4 of 473 brake replies took more than 5 ms |
 | Why? | `trace why` | `cpu_hog` had the CPU at priority 30 for 7.1 ms, while `brake_ctrl` was ready at 10 |
-| What fixes it? | `trace tune` | Run `fusion` at 32. Every contract holds from 31 to 34, and breaks on both sides |
+| What fixes it? | `trace fix` | An AI proposes a change, Trace tests it on QNX. First experiment: `fusion` at 31, every contract held |
+| How much margin is there? | `trace tune` | Every contract holds from 31 to 34, and breaks on both sides. No AI involved |
 
 It starts with a file that states how the processes should talk:
 
@@ -67,6 +69,7 @@ It starts with a file that states how the processes should talk:
 | **Contracts** | Message types, byte layouts, value ranges, reply deadlines, sender priority, pulse timing and legal message order, in YAML, with line-numbered errors |
 | **No code changes** | A preloaded library records the traffic of unmodified binaries. There is no proxy in the message path |
 | **The cause of a late reply** | Trace reads the QNX kernel trace itself and names the thread that had the CPU and its priority, or the process that a blocked server was waiting for |
+| **AI that has to prove it** | A model proposes a priority change and predicts the result. Trace runs it, and only the contracts can accept it |
 | **A measured priority** | Trace runs the system at different priorities, checks every contract each time, and reports the range that works |
 | **Deterministic verdicts** | 16 rules checked by a portable C99 engine on the target. Each violation cites the events that prove it |
 | **Stand-ins for missing parts** | Trace can serve a component that does not exist yet, replying as its contract says |
@@ -77,20 +80,26 @@ It starts with a file that states how the processes should talk:
 
 ## Quickstart
 
-You need Python 3.10 or newer. This uses the built-in simulator, so no QNX installation is required.
+You need Python 3.10 or newer. No QNX installation and no API key are required.
 
 ```sh
 git clone https://github.com/KarimAdel-1/Trace.git && cd Trace
 pip install -e host
+trace demo        # opens Trace Studio on 46 runs recorded on a real QNX 8.0 kernel
+```
+
+The recording includes the AI experiments, the priority map and the reason behind each late reply. To run scenarios
+yourself, use the built-in simulator:
+
+```sh
 cd examples/brake-by-wire
 trace run priority_inversion --target sim     # fails on purpose: this is the defect
 trace tune priority_inversion --target sim    # about 4 minutes: finds the priority that works
 trace serve --open                            # opens Trace Studio on http://127.0.0.1:8787
 ```
 
-Simulated runs are labelled **SIMULATED** everywhere. `trace why` needs a kernel trace, so it needs
-a QNX target; its [output on two real runs](docs/evidence/qnx-why-2026-12-12.txt) is in the repository. If your shell cannot find `trace`, use
-`python -m trace_qnx`.
+Simulated runs are labelled **SIMULATED** everywhere. The simulator has no kernel, so `trace why` needs a QNX target or the
+recording. If your shell cannot find `trace`, use `python -m trace_qnx`.
 
 <details>
 <summary>More commands</summary>
@@ -101,6 +110,7 @@ trace show latest                # verdict, violations by rule, latency percenti
 trace report latest --open       # standalone HTML evidence report
 trace why latest                 # the thread that made each reply late (runs on QNX)
 trace tune nominal --vary fusion # find the safe priority range of one component
+trace fix priority_inversion     # let an AI propose a fix and test it (needs an OpenAI key)
 trace regress latest             # turn the failed run into a regression test
 trace doctor                     # check the installation and the target connection
 ```
@@ -139,6 +149,26 @@ our contract and still been preempted by it.
 These are QNX 8.0.0 runs in QEMU, 5 seconds each. The scheduling is real QNX behaviour; the
 milliseconds are emulated and are not hardware measurements. Full results are in the
 [verification log](docs/VERIFICATION.md).
+
+## Fix with AI: proposed by a model, proved on QNX
+
+![The AI's first idea failed on the QNX kernel, and its second one held](docs/assets/studio-fix.png)
+
+`trace fix` gives an OpenAI model the measurements, including the kernel's account of each late reply. The model proposes a change
+and predicts which deadlines will hold. Trace runs the change on the target, and the model gets the result back.
+
+In the run above, the system had the "obvious fix" from act 2. The model first raised `radar` to 41 and predicted that every deadline would
+be met. **The QNX kernel disagreed: 236 replies were late.** From the new trace the model saw that its change had no effect, lowered `fusion` to 34
+instead, and that held in 3 of 3 runs.
+
+| Case, 5 attempts each on QNX | Outcome, every time |
+|---|---|
+| `priority_inversion` | Fixed by the first experiment |
+| `priority_overcorrected` | First idea failed, second one held |
+| Robot arm (below) | "No priority change will fix this": the server is blocked on the network, not waiting for the CPU |
+
+The model cannot cheat. It can change only the priorities of your own components: not a contract, not the load. It is not given the scenario's
+name, description or comments, and it cannot declare success. [Full output](docs/evidence/qnx-fix-2026-12-13.txt).
 
 ## On code we did not write
 
@@ -184,8 +214,9 @@ flowchart LR
    the evidence to your PC.
 4. **Explain.** For a late reply, Trace finds the same request in the kernel trace. It adds up which
    threads ran while the server was ready, and what the server waited for while it was blocked.
-5. **Tune.** Trace repeats the scenario at other priorities and searches for the edges of the safe range.
-6. **Keep.** Every run is stored. A failure can be replayed, reported, or saved as a regression test.
+5. **Fix.** An AI model proposes a priority change. Trace runs it, the contracts judge it, and the model learns from the result.
+6. **Tune.** Trace repeats the scenario at other priorities and searches for the edges of the safe range.
+7. **Keep.** Every run is stored. A failure can be replayed, reported, or saved as a regression test.
 
 Trace works alongside the QNX tools rather than replacing them. System Profiler shows everything the
 kernel did, and you look for the problem. Trace knows what the integration was supposed to do, so it can
@@ -222,22 +253,24 @@ guide](docs/QNX_SETUP.md#45-test-your-own-programs) shows how.
 
 ## Optional AI assist
 
-Trace has no autonomous AI agents. It has two optional helpers that call an OpenAI model when you ask:
+Trace works fully without AI. With an OpenAI key it can also:
 
+- **Fix a failure** (`trace fix`). An agent loop with a hard limit: propose, run on the target, read the measurement, try again. It
+  stops after 5 experiments, or when a change has met every contract 3 times in a row.
 - **Explain a violation.** The model gets a bounded evidence pack, including the kernel schedule that
   `trace why` measured, and suggests causes and next steps. Code checks every event it cites, and drops
   any that are not in the evidence.
 - **Draft a contract** from a C header or a requirement. The normal compiler checks the draft, and you
   decide whether to save it.
 
-AI never decides pass or fail, and Trace works fully without it. To turn it on, run
+AI never decides pass or fail. To turn it on, run
 `pip install -e "host[ai]"` and put `OPENAI_API_KEY=...` in a git-ignored `.env` file at the repository
 root. Design details are in the [AI notes](host/trace_qnx/ai/README.md).
 
 ## Tests
 
 ```sh
-cd host && python -m pytest -q             # 406 tests
+cd host && python -m pytest -q             # 438 tests
 sh target/engine/host_test.sh              # C engine: strict warnings, UBSan, fuzzing
 sh .github/scripts/target_checks.sh        # QNX sources and agent unit tests, no SDP needed
 cd studio && npm ci && npm run build       # type-check and build Studio
@@ -262,6 +295,8 @@ traffic to the C engine and to the simulator and requires the same result from b
 - No run on physical hardware yet. All QNX results come from QEMU.
 - Recording costs CPU time. On the emulated target, Trace's own agent took 1 to 2 ms of each late reply.
   `trace why` reports that share, so you can see whether it changed the outcome.
+- `trace fix` changes priorities only, and was measured on three cases. "No priority change will fix this" is the model's conclusion, not a
+  measurement, and is labelled that way.
 - `trace tune` varies one component at a time, and its answer holds for the load in that scenario.
 - `trace why` explains late replies. It does not explain other violations. For a blocked server it names the process it
   waited for, not what that process was doing.

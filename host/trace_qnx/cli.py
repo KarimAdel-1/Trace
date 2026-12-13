@@ -4,6 +4,7 @@
     trace check                    compile everything in the workspace
     trace run <scenario>           run on the simulator or a target, live console, exit 0/1
     trace tune <scenario>          find the priority that meets every contract
+    trace fix <scenario>           let an AI model propose a change, and test it on the target
     trace runs | show | report | regress
     trace serve                    Trace Studio + HTTP API
     trace sim                      standalone simulator speaking the agent protocol
@@ -645,6 +646,111 @@ def cmd_tune(args, style: Style) -> int:
     return EXIT_OK if doc["band"] else EXIT_FAIL
 
 
+# ---------------------------------------------------------------------------- fix
+
+def _print_trials(style: Style, trials: list[dict], from_: int = 0) -> None:
+    from trace_qnx.why import fmt_us
+
+    for i, t in enumerate(trials[from_:], from_ + 1):
+        bad = ", ".join(f"{v['message']} {v['rule']} x{v['count']}" for v in t["violations"])
+        worst = "  ".join(f"{m} {fmt_us(s['worst_us'])} of {fmt_us(s['deadline_us'])}"
+                          for m, s in sorted(t["latency"].items()))
+        mark = style(style.sym("fail"), "red", "bold") if bad else style(style.sym("ok"), "green", "bold")
+        _out(f"      {mark} run {i}   slowest: {worst}" + (style(f"   {bad}", "red") if bad else ""))
+        for c in t["causes"][:2]:
+            _out(style(f"          {c['count']} late {c['message']}: {c['sentence']}", "dim"))
+
+
+def cmd_fix(args, style: Style) -> int:
+    from trace_qnx import fix as fixing
+    from trace_qnx.ai import _client as ai
+
+    if not ai.is_enabled():
+        _err(style, ai.disabled_reason())
+        _out(style("  hint: 'trace demo' shows recorded AI experiments, and 'trace tune' needs no AI", "dim"))
+        return EXIT_ERROR
+    ws = _workspace(args, style)
+    target = args.target.strip()
+    try:
+        doc, model = fixing.prepare(ws, args.scenario, target, experiments=args.experiments, repeat=args.repeat)
+    except fixing.FixError as exc:
+        _err(style, str(exc))
+        return EXIT_ERROR
+    _out(f"{style('TRACE', 'bold')}  fix {style(args.scenario, 'bold')} {style.sym('arrow')} {style(target, 'cyan')}"
+         + (style("  [SIMULATED]", "yellow", "bold") if doc["simulated"] else ""))
+    _out(style(f"      the AI proposes, Trace runs it, the contracts decide {style.sym('dot')} up to "
+               f"{doc['max_experiments']} experiments, {doc['repeat']} clean runs to accept one", "grey"))
+    stop = threading.Event()
+    seen = {"baseline": -1, "thinking": -1, "exp": -1, "trials": 0, "rejected": 0}
+
+    def announce(n: int, x: dict) -> None:
+        if seen["exp"] != n:
+            seen.update(exp=n, trials=0)
+            change = ", ".join(f"{c} {doc['original'].get(c) or 'unset'} {style.sym('arrow')} {p}"
+                               for c, p in x["changes"].items())
+            _out(f"\n  {style(f'Experiment {n + 1}', 'bold')}   {style(change, 'cyan', 'bold')}")
+            _out(f"      {x['diagnosis']}")
+            _out(f"      {x['reason']}")
+            told = ", ".join(f"{p['message']} {'met' if p['predicted'] else 'missed'}" for p in x["predictions"])
+            _out(style(f"      predicts: {told}", "dim"))
+        _print_trials(style, x["trials"], seen["trials"])
+        seen["trials"] = len(x["trials"])
+
+    def report(d: dict) -> None:
+        if seen["baseline"] < 0:
+            seen["baseline"] = 0
+            _out(f"\n  {style('The system as it is', 'bold')}")
+        if len(d["baseline"]) > seen["baseline"]:
+            _print_trials(style, d["baseline"], seen["baseline"])
+            seen["baseline"] = len(d["baseline"])
+        for r in d["rejected"][seen["rejected"]:]:
+            _out(style(f"\n  Proposal refused: {r['problem']}", "yellow"))
+        seen["rejected"] = len(d["rejected"])
+        for n, x in enumerate(d["experiments"] + ([d["pending"]] if d["pending"] else [])):
+            if n >= seen["exp"]:
+                announce(n, x)
+        if d["phase"] == "thinking":
+            _out(style("\n  asking the model for the next experiment ...", "grey"))
+
+    worker = threading.Thread(target=fixing.execute, args=(ws, doc, model),
+                              kwargs={"on_update": report, "stop": stop}, name="trace-fix", daemon=True)
+    worker.start()
+    try:
+        while worker.is_alive():
+            worker.join(0.2)
+    except KeyboardInterrupt:
+        _out(style("\n  stopping after the current step ...", "yellow"))
+        stop.set()
+        worker.join()
+    if doc["state"] == "failed":
+        _err(style, doc["error"])
+        for hint in _target_hint(target, doc["error"]) if target != "sim" else []:
+            _out(style(f"  hint: {hint}", "dim"))
+        return EXIT_ERROR
+    _out()
+    answer, outcome = doc["answer"], doc["outcome"]
+    if outcome == "fixed":
+        runs = len(doc["experiments"][-1]["trials"])
+        what = ", ".join(f"run {c} at priority {p}" for c, p in answer["changes"].items())
+        _out(f"  {style('FIXED', 'green', 'bold')}  {style(what, 'bold')}. Every contract held in {runs} of {runs} runs.")
+        if args.save:
+            name, path = fixing.fixed_scenario(ws, doc)
+            _out(f"  saved {ws.relpath(path)}; run it with: trace run {name}")
+    elif outcome == "nothing_to_fix":
+        _out(f"  Every contract held in {len(doc['baseline'])} runs, so there is nothing to fix.")
+    elif outcome == "no_priority_fix":
+        _out(f"  {style('NO PRIORITY CHANGE WILL FIX THIS', 'yellow', 'bold')} (the model's conclusion, not a measurement)")
+        _out("\n".join(f"  {answer[k]}" for k in ("diagnosis", "reason") if answer[k]))
+        if answer["advice"]:
+            _out(f"  {style('Look at:', 'bold')} {answer['advice']}")
+    elif outcome == "not_found":
+        _out(f"  {style('Not fixed', 'red', 'bold')} in {len(doc['experiments'])} experiments. Map the whole range with: "
+             f"trace tune {args.scenario}")
+    _out(style(f"\n  {doc['runs_done']} runs" + (f" {style.sym('dot')} {doc['model']}" if doc["model"] else "")
+               + f" {style.sym('dot')} stored as {doc['id']}", "grey"))
+    return EXIT_OK if outcome in ("fixed", "nothing_to_fix") else EXIT_FAIL
+
+
 # ---------------------------------------------------------------------------- runs / show / report / regress
 
 def cmd_runs(args, style: Style) -> int:
@@ -856,6 +962,31 @@ def cmd_serve(args, style: Style) -> int:
     return EXIT_OK
 
 
+def cmd_demo(args, style: Style) -> int:
+    import tempfile
+
+    from trace_qnx import demo
+    from trace_qnx.server.app import serve
+
+    with tempfile.TemporaryDirectory(prefix="trace-demo-", ignore_cleanup_errors=True) as folder:
+        try:
+            ws, rec = demo.unpack(folder)
+        except demo.DemoError as exc:
+            _err(style, str(exc))
+            return EXIT_ERROR
+        ws.store.close()                     # the server opens its own
+        _out(f"{style('TRACE', 'bold')}  demo {style.sym('dot')} {len(rec['runs'])} real runs. {rec['note']}")
+        _out(style("      You are looking at recordings. New runs you start here use the simulator.", "grey"))
+        try:
+            serve(folder, host="127.0.0.1", port=args.port, open_browser=not args.no_open, page=rec["start"])
+        except KeyboardInterrupt:
+            _out("\nstopped")
+        except OSError as exc:
+            _err(style, f"cannot serve on port {args.port}: {exc}")
+            return EXIT_ERROR
+    return EXIT_OK
+
+
 def cmd_sim(args, style: Style) -> int:
     try:
         from trace_qnx.sim import SimulatorServer
@@ -1028,6 +1159,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repeat", type=int, default=3, help="runs per priority (default 3)")
     p.add_argument("--save", action="store_true", help="save the recommended priority as a regression test")
 
+    p = add("fix", cmd_fix, "let an AI model propose priority changes; Trace runs each one and the contracts decide")
+    p.add_argument("scenario")
+    p.add_argument("-t", "--target", default=os.environ.get("TRACE_TARGET", "sim"),
+                   help="'sim' or host:port of trace-agent (default: $TRACE_TARGET or sim)")
+    p.add_argument("--experiments", type=int, default=5, help="proposals to test at most (default 5)")
+    p.add_argument("--repeat", type=int, default=3, help="clean runs needed to accept a change (default 3)")
+    p.add_argument("--save", action="store_true", help="save a change that worked as a regression test")
+
     p = add("runs", cmd_runs, "list recorded runs")
     p.add_argument("-n", "--limit", type=int, default=30)
 
@@ -1053,6 +1192,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("-p", "--port", type=int, default=8787)
     p.add_argument("--open", action="store_true", help="open Studio in a browser")
+
+    p = add("demo", cmd_demo, "open Studio on real QNX runs that were recorded (no QNX, no API key needed)")
+    p.add_argument("-p", "--port", type=int, default=8788)
+    p.add_argument("--no-open", action="store_true", help="do not open a browser")
 
     p = add("sim", cmd_sim, "run the simulator (speaks the agent protocol; all output is SIMULATED)")
     p.add_argument("--host", default="127.0.0.1")

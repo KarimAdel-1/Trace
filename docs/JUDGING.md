@@ -3,10 +3,16 @@
 Each claim below points to the file, function and test that back it. Line numbers are those at
 submission time; function names are the stable reference.
 
-## Minute 0–2: see it work (no QNX needed)
+## Minute 0–2: see it work (no QNX and no API key needed)
 
 ```sh
 pip install -e host                                   # Python 3.10+, PyYAML only
+trace demo                                            # Studio on 46 real QNX 8.0 runs, opened on an AI fix that failed first
+```
+
+Click any run on that page to see **Why it was late**, then open **Tune** for the priority map. To run scenarios yourself on the simulator:
+
+```sh
 cd examples/brake-by-wire
 trace run priority_inversion --target sim              # exit 1: timing.reply_within + prio.min, with evidence seqs
 trace run priority_fixed --target sim                  # exit 0: same load, fusion at priority 32
@@ -20,7 +26,9 @@ The headline results come from QNX, and you can read them without installing any
 
 - **The cause:** [`evidence/qnx-why-2026-12-12.txt`](evidence/qnx-why-2026-12-12.txt). Trace reads the kernel trace and names the
   thread that made each reply late. In one run that was `io-sock`'s `pf purge`, a QNX network thread that is not part of our demo.
-- **The fix:** [`evidence/qnx-tune-2026-12-12.txt`](evidence/qnx-tune-2026-12-12.txt). 36 runs find the only range of priorities that
+- **The AI loop:** [`evidence/qnx-fix-2026-12-13.txt`](evidence/qnx-fix-2026-12-13.txt). A model proposes, the QNX kernel tests, the contracts
+  decide. In one case its first idea failed and its second one held; in another it said, correctly, that priorities were not the problem.
+- **The safe range:** [`evidence/qnx-tune-2026-12-12.txt`](evidence/qnx-tune-2026-12-12.txt). 36 runs find the only range of priorities that
   meets every deadline, and show that our own contract asked for too little.
 
 - **Code we did not write:** [`evidence/qnx-robot-arm-2026-12-12.txt`](evidence/qnx-robot-arm-2026-12-12.txt). We ran Trace on an open-source QNX robot
@@ -32,7 +40,7 @@ Use `python -m trace_qnx` if `trace` is not on `PATH`. `TRACE_SIM_SPEED=10` runs
 ## Minute 2–3: run the tests
 
 ```sh
-cd host && python -m pytest -q                        # 406 passed
+cd host && python -m pytest -q                        # 438 passed
 sh target/engine/host_test.sh                         # needs zig: strict -Werror, UBSan, kct-check
 sh .github/scripts/target_checks.sh                   # needs zig: QNX sources vs stubs (-Werror) + agent tests
 ```
@@ -111,6 +119,7 @@ and violations as `USREVENT` strings on the kernel timeline.
 | Simulated output can never pass as real | `"simulated": true` on every simulator event; Studio banner ([`studio/src/App.tsx`](../studio/src/App.tsx)); report watermark ([`host/trace_qnx/report/html.py`](../host/trace_qnx/report/html.py)) | `test_regress_report.py::test_report_marks_simulated_runs` |
 | The cause is drawn, not just stated | [`studio/src/viz/WhyPanel.tsx`](../studio/src/viz/WhyPanel.tsx): CPU lanes around the late request. [`TuneMap.tsx`](../studio/src/viz/TuneMap.tsx): reply time against priority, with the safe range | Screenshots in the [README](../README.md) |
 | Standalone, shareable evidence report | `render_html` in `report/html.py` | `test_report_structure_and_evidence_links`, `test_report_escapes_untrusted_text`, `test_verdict_store.py::test_report_is_standalone_html` |
+| Anyone can inspect real QNX runs in one command | [`host/trace_qnx/demo.py`](../host/trace_qnx/demo.py): events, verdicts, kernel-trace answers, 2.6 MB | `test_demo.py`: every recorded run came from QNX, none is simulated |
 | One-command install, no Node for users | Built Studio committed in `host/trace_qnx/server/static`, packaged via [`host/pyproject.toml`](../host/pyproject.toml) | Quickstart above |
 
 ## 3. Potential Impact
@@ -134,6 +143,9 @@ and violations as `USREVENT` strings on the kernel timeline.
 | Claim | Where to look | Proof |
 |---|---|---|
 | Contracts as executable integration specs for QNX message passing, including priority | [`docs/PROTOCOL.md`](PROTOCOL.md) section 1; rule `prio.min` in `checker.c` | `test_checker.c::chk_prio_min` |
+| AI proposals are tested on a real RTOS, and failures are fed back | [`host/trace_qnx/fix.py`](../host/trace_qnx/fix.py) `execute`, [`ai/propose.py`](../host/trace_qnx/ai/propose.py) | `test_fix.py::test_a_wrong_idea_is_measured_and_fed_back`; [15 of 15 completed attempts on QNX](evidence/qnx-fix-2026-12-13.txt) gave the outcome described there |
+| The AI cannot pass by making the test easier, or by saying so | `fix.py` `adjustable`, `check_proposal`, `facts` | `test_fix.py::test_the_load_cannot_be_changed`, `test_an_experiment_changes_priorities_and_nothing_else`, `test_the_model_never_sees_names_or_comments_that_give_the_answer_away`, `test_the_model_saying_it_works_does_not_make_it_work` |
+| The AI's predictions are scored | `fix.py` `score`; [`Fix.tsx`](../studio/src/views/Fix.tsx) shows them next to the measurement | same test as above |
 | The tool corrects the contract | `contract_gap` in [`tune.py`](../host/trace_qnx/tune.py): compares the declared `min_sender_priority` with the measured one | `test_tune.py::test_conclusion_names_what_breaks_and_whose_priority_it_is`; on QNX, 15 declared and 31 measured |
 | AI never decides a verdict | Verdict is [`host/trace_qnx/verdict.py`](../host/trace_qnx/verdict.py) `evaluate` only; AI output stored separately ([`host/trace_qnx/store.py`](../host/trace_qnx/store.py)) | `test_verdict_store.py` (verdict rules); `verdict.py` imports nothing from `trace_qnx.ai`; AI output lives in its own `ai_outputs` table |
 | Every AI claim is tied to evidence, and citations are checked by code | [`host/trace_qnx/ai/evidence.py`](../host/trace_qnx/ai/evidence.py) `build_evidence_pack`, `validate_explanation` | `test_ai.py::test_validation_drops_unknown_citations_and_downgrades`, `test_pack_contains_violation_citations_and_partners`, `test_pack_window_is_bounded_and_same_service` |

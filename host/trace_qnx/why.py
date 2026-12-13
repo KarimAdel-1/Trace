@@ -13,6 +13,7 @@ Nothing here is inferred by a model. Every number is a sum of intervals in the k
 from __future__ import annotations
 
 import functools
+import json
 import os
 import re
 from bisect import bisect_right
@@ -46,8 +47,25 @@ def _load(path: str, mtime_ns: int) -> kev.KernelTrace:
         return kev.parse(fh.read())
 
 
+def recorded_path(ws: Workspace, run_id: str) -> str:
+    """Answers stored in place of a 40 MB kernel trace (``trace demo``)."""
+    return ws.trace_path(run_id)[:-len(".kev")] + ".why.json"
+
+
+@functools.lru_cache(maxsize=8)
+def _recorded(path: str, mtime_ns: int) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _find_recorded(ws: Workspace, run_id: str) -> dict | None:
+    path = recorded_path(ws, run_id)
+    return _recorded(path, os.stat(path).st_mtime_ns) if os.path.isfile(path) else None
+
+
 def available(ws: Workspace, run: dict) -> bool:
-    return not run.get("simulated") and os.path.isfile(ws.trace_path(run["run_id"]))
+    return not run.get("simulated") and (os.path.isfile(ws.trace_path(run["run_id"]))
+                                         or os.path.isfile(recorded_path(ws, run["run_id"])))
 
 
 def explain(ws: Workspace, run: dict, events: list[dict], violation_seq: int) -> dict:
@@ -55,6 +73,10 @@ def explain(ws: Workspace, run: dict, events: list[dict], violation_seq: int) ->
     if run.get("simulated"):
         raise WhyError("this run is simulated, so there is no kernel trace; run the scenario on a QNX target")
     path = ws.trace_path(run["run_id"])
+    if not os.path.isfile(path) and (kept := _find_recorded(ws, run["run_id"])) is not None:
+        if str(violation_seq) not in kept["replies"]:
+            raise WhyError("this recording has no explanation for that violation")
+        return kept["replies"][str(violation_seq)]
     if not os.path.isfile(path):
         raise WhyError("this run has no kernel trace; set 'trace: true' in the scenario and run it again")
     try:
@@ -81,6 +103,8 @@ def examples(ws: Workspace, run: dict, events: list[dict]) -> list[dict]:
 
 def summarize(ws: Workspace, run: dict, events: list[dict], limit: int = 2000) -> list[dict]:
     """Every late reply of the run, grouped by message and cause, most frequent first."""
+    if not os.path.isfile(ws.trace_path(run["run_id"])) and (kept := _find_recorded(ws, run["run_id"])) is not None:
+        return kept["summary"]
     groups: dict[tuple, dict] = {}
     for v in late_replies(events)[:limit]:
         try:

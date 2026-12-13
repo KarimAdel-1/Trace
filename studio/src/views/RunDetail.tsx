@@ -54,7 +54,7 @@ export function RunDetailPage({ runId }: { runId: string }) {
         <div className="callout callout-error" role="alert"><TriangleAlert size={14} /><span>Run error: {d.error}</span></div>
       )}
 
-      {!active && !run.simulated && d.trace_available && model.events.some((e) => e.kind === 'violation' && e.rule === 'timing.reply_within') && (
+      {!active && !run.simulated && d.why_available && model.events.some((e) => e.kind === 'violation' && e.rule === 'timing.reply_within') && (
         <WhyPanel runId={runId} onSelect={(seq) => setSelectRequest({ seq, nonce: Date.now() })} />
       )}
 

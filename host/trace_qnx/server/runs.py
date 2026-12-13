@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from trace_qnx import runner, tune as tuning
+from trace_qnx import fix as fixing, runner, tune as tuning
 from trace_qnx.client import parse_target
 from trace_qnx.workspace import Workspace
 
@@ -133,16 +133,29 @@ class RunManager:
             doc, model = tuning.prepare(self.ws, scenario, target, vary, **options)
         except tuning.TuneError as exc:
             raise RunRejected(400, str(exc)) from None
-        job = ActiveRun(run_id=doc["id"], scenario=scenario, target=target, key=key)
+        return self._start_job(doc, model, key, tuning)
+
+    def start_fix(self, scenario: str, target: str, **options) -> str:
+        target = (target or SIM_TARGET).strip()
+        key = self._target_key(target)
+        try:
+            doc, model = fixing.prepare(self.ws, scenario, target, **options)
+        except fixing.FixError as exc:
+            raise RunRejected(400, str(exc)) from None
+        return self._start_job(doc, model, key, fixing)
+
+    def _start_job(self, doc: dict, model: dict, key: tuple | None, module) -> str:
+        """Run ``module.execute`` (tune or fix) in the background. It owns the target until it ends."""
+        job = ActiveRun(run_id=doc["id"], scenario=doc["scenario"], target=doc["target"], key=key)
         with self._lock:
-            self._claim(target, key)
+            self._claim(job.target, key)
             self._tunes[job.run_id] = job
-        tuning.save(self.ws, doc)
+        module.save(self.ws, doc)
 
         def work() -> None:
             try:
-                tuning.execute(self.ws, doc, model, stop=job.stop)
-            except Exception:                         # already recorded in the tune document
+                module.execute(self.ws, doc, model, stop=job.stop)
+            except Exception:                         # already recorded in the document
                 log.exception("%s crashed", job.run_id)
             finally:
                 with self._lock:

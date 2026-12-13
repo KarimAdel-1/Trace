@@ -9,7 +9,8 @@ export type Route =
   | { name: 'runs' }
   | { name: 'runDetail'; runId: string }
   | { name: 'scenarios'; name2?: string }
-  | { name: 'tune'; id?: string; scenario?: string };
+  | { name: 'tune'; id?: string; scenario?: string }
+  | { name: 'fix'; id?: string; scenario?: string };
 
 export function parseRoute(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '');
@@ -23,6 +24,7 @@ export function parseRoute(hash: string): Route {
     case 'runs': return parts[1] ? { name: 'runDetail', runId: parts[1] } : { name: 'runs' };
     case 'scenarios': return { name: 'scenarios', name2: parts[1] };
     case 'tune': return { name: 'tune', id: parts[1], scenario: q.get('scenario') ?? undefined };
+    case 'fix': return { name: 'fix', id: parts[1], scenario: q.get('scenario') ?? undefined };
     default: return { name: 'overview' };
   }
 }
@@ -38,8 +40,9 @@ export function href(route: Route): string {
     }
     case 'runs': return '#/runs';
     case 'runDetail': return `#/runs/${enc(route.runId)}`;
+    case 'fix':
     case 'tune': {
-      const base = route.id ? `#/tune/${enc(route.id)}` : '#/tune';
+      const base = route.id ? `#/${route.name}/${enc(route.id)}` : `#/${route.name}`;
       return route.scenario ? `${base}?scenario=${enc(route.scenario)}` : base;
     }
     case 'scenarios': return route.name2 ? `#/scenarios/${enc(route.name2)}` : '#/scenarios';

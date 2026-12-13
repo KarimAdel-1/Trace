@@ -278,3 +278,63 @@ everything that was correct, and do not drop messages just to silence an error u
 input really does not support them. Return the full corrected YAML and updated notes
 (mention what you changed).
 """
+
+# --------------------------------------------------------------------------- propose (trace fix)
+
+PROPOSE_SPEC = """\
+## Your task: choose the next experiment
+
+Trace ran a QNX system and at least one interface contract was broken. You propose a change of thread
+priorities, Trace applies it, runs the system again, and its contract engine decides. You then see the
+measured result and may propose the next experiment. The number of experiments is limited, so reason
+from the measurements instead of scanning values.
+
+The input is one JSON object:
+- simulated: true if the numbers come from Trace's simulator and not from a QNX kernel.
+- components: every process. `priority` is its priority in the original system (null if it is not set
+  there). Only components with `adjustable: true` may be changed. The others are load or are fixed by
+  the system around them.
+- traffic: who sent which message to whom, and the sender priorities that were observed.
+- contracts: the deadline (`reply_within_us`) and minimum sender priority of each message.
+- original: the measured result of the unchanged system.
+- experiments: your earlier proposals, each with its measured result.
+- rejected: your earlier proposals that broke a rule below, with the reason.
+- experiments_left: how many more you may run.
+
+A result lists the broken rules, the latency of each message, and `late_reply_causes`: what the QNX kernel
+trace shows for the late replies (which thread had the CPU and at what priority, or what the server was
+blocked on). It is empty when there is no kernel trace.
+
+Answer with:
+- action: "test_priorities" to run an experiment. "no_priority_fix" if the measurements show that no
+  change of these priorities can meet every contract, for example because the server is blocked on
+  something other than the CPU, or its own work takes longer than the deadline.
+- diagnosis: what causes the failure, in at most two sentences, using the measured numbers.
+- changes: the complete set of priorities to change, relative to the ORIGINAL system, not to the last
+  experiment. Empty for "no_priority_fix". Priorities are 1 to 63.
+- predictions: for every message that has a deadline, whether it will be met in every request once the
+  change is applied. Trace compares these with the measurement.
+- reason: why this change should work, or why none can, in at most two sentences. A fix must meet every
+  contract, so say what else the change could break.
+- advice: for "no_priority_fix", the design change you would look at first. Otherwise an empty string.
+
+Do not repeat an experiment. Write plain sentences without event citations.
+"""
+
+PROPOSE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["action", "diagnosis", "changes", "predictions", "reason", "advice"],
+    "properties": {
+        "action": {"type": "string", "enum": ["test_priorities", "no_priority_fix"]},
+        "diagnosis": {"type": "string"},
+        "changes": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["component", "priority"],
+            "properties": {"component": {"type": "string"}, "priority": {"type": "integer"}}}},
+        "predictions": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["message", "deadline_met"],
+            "properties": {"message": {"type": "string"}, "deadline_met": {"type": "boolean"}}}},
+        "reason": {"type": "string"},
+        "advice": {"type": "string"},
+    },
+}

@@ -6,7 +6,7 @@
 import { ApiError, type TraceApi, type StreamHandlers } from '../api';
 import type {
   AiDraft, AiExplanation, CompileResult, ContractDetail, ContractSummary, StreamEvent, RegressionResult,
-  RunDetail, RunSummary, ScenarioDetail, ScenarioSummary, Status, Target, Tune, TuneRequest, TuneSummary, Verdict,
+  RunDetail, RunSummary, ScenarioDetail, ScenarioSummary, Status, Target, Fix, FixSummary, Tune, TuneRequest, TuneSummary, Verdict,
   ViolationEvent, Why, WhyGroup,
 } from '../types';
 import { compileContractYaml } from './compile';
@@ -317,6 +317,18 @@ class MockApi implements TraceApi {
     }
     return { name, path: `regressions/${name}.yaml` };
   }
+
+  async fixes(): Promise<FixSummary[]> { return []; }
+
+  async fix(id: string): Promise<Fix> { throw new ApiError(`unknown fix '${id}'`, 404); }
+
+  async startFix(): Promise<{ fix_id: string }> {
+    throw new ApiError('mock data has no AI model; run "trace demo" to see recorded AI experiments', 503);
+  }
+
+  async stopFix(): Promise<{ ok: boolean }> { return { ok: false }; }
+
+  async saveFix(id: string): Promise<{ name: string; path: string }> { throw new ApiError(`unknown fix '${id}'`, 404); }
 
   async explain(runId: string, violationSeq: number): Promise<AiExplanation> {
     await delay(1400);

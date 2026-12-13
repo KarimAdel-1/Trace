@@ -99,6 +99,11 @@ class TraceRequestHandler(BaseHTTPRequestHandler):
             ("GET", re.compile(r"^/api/tunes/([^/]+)$"), lambda m: a.get_tune(m[1])),
             ("POST", re.compile(r"^/api/tunes/([^/]+)/stop$"), lambda m: a.stop_tune(m[1])),
             ("POST", re.compile(r"^/api/tunes/([^/]+)/save$"), lambda m: a.save_tune(m[1])),
+            ("POST", re.compile(r"^/api/fixes$"), lambda m: a.start_fix(self._json())),
+            ("GET", re.compile(r"^/api/fixes$"), lambda m: a.list_fixes()),
+            ("GET", re.compile(r"^/api/fixes/([^/]+)$"), lambda m: a.get_fix(m[1])),
+            ("POST", re.compile(r"^/api/fixes/([^/]+)/stop$"), lambda m: a.stop_fix(m[1])),
+            ("POST", re.compile(r"^/api/fixes/([^/]+)/save$"), lambda m: a.save_fix(m[1])),
             ("POST", re.compile(r"^/api/ai/explain$"), lambda m: a.ai_explain(self._json())),
             ("POST", re.compile(r"^/api/ai/draft-contract$"), lambda m: a.ai_draft_contract(self._json())),
         ]
@@ -396,8 +401,8 @@ def make_server(workspace_root: str, host: str = "127.0.0.1", port: int = 8787) 
 
 
 def serve(workspace_root: str, host: str = "127.0.0.1", port: int = 8787,
-          open_browser: bool = False) -> None:
-    """Serve the Trace API and Studio until Ctrl+C."""
+          open_browser: bool = False, page: str = "") -> None:
+    """Serve the Trace API and Studio until Ctrl+C. ``page`` is the Studio page to open first."""
     if not logging.getLogger().handlers:
         logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
@@ -406,7 +411,7 @@ def serve(workspace_root: str, host: str = "127.0.0.1", port: int = 8787,
         raise SystemExit(f"trace serve: cannot listen on {host}:{port}: {exc}") from None
     actual_port = httpd.server_address[1]
     shown_host = "localhost" if host in ("127.0.0.1", "::1") else host
-    url = f"http://{shown_host}:{actual_port}/"
+    url = f"http://{shown_host}:{actual_port}/" + (f"#/{page}" if page else "")
     studio = "Studio" if static.resolve("/index.html") else "API only (Studio not built)"
     print(f"Trace {studio} at {url}  (workspace {httpd.ws.root})  Ctrl+C to stop", flush=True)
     warning = exposure_warning(host, actual_port)

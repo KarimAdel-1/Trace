@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import trace_qnx
-from trace_qnx import tune as tuning, why
+from trace_qnx import demo, fix as fixing, tune as tuning, why
 from trace_qnx.contracts import compile_yaml
 from trace_qnx.workspace import Workspace, WorkspaceError
 
@@ -86,6 +86,7 @@ class TraceApi:
             "workspace": str(self.ws.root),
             "targets": self._targets(),
             "active_runs": self.runs.active_ids(),
+            "recorded": demo.note(self.ws),
         })
 
     def targets(self) -> Reply:
@@ -120,6 +121,8 @@ class TraceApi:
                         add(item["id"], item.get("label") if isinstance(item.get("label"), str) else None)
             except (OSError, ValueError) as exc:
                 log.warning("ignoring %s: %s", cfg, exc)
+        if demo.note(self.ws) is not None:
+            return out                                  # the recorded runs used a target nobody here can reach
         try:
             for run in self.ws.store.list_runs():
                 if run.get("target") and run["target"] != SIM_TARGET:
@@ -296,6 +299,56 @@ class TraceApi:
             raise ApiError(400, str(exc)) from None
         return Reply(status=201, body={"name": name, "path": self.ws.relpath(path)})
 
+    # --------------------------------------------------------------------------------- fixes
+
+    def start_fix(self, body: dict) -> Reply:
+        self._ai_module()
+        options: dict[str, Any] = {}
+        for key in ("experiments", "repeat"):
+            value = body.get(key)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ApiError(400, f"'{key}' must be an integer")
+            options[key] = value
+        try:
+            fix_id = self.runs.start_fix(
+                _require_str(body, "scenario", max_len=200),
+                _require_str(body, "target", optional=True, max_len=200) or SIM_TARGET, **options)
+        except RunRejected as exc:
+            raise ApiError(exc.status, exc.message, **exc.extra) from None
+        return Reply(status=201, body={"fix_id": fix_id})
+
+    def _load_fix(self, fix_id: str) -> dict:
+        doc = fixing.load(self.ws, fix_id)
+        if doc is None:
+            raise ApiError(404, f"unknown fix '{fix_id}'")
+        if doc["state"] == "running" and not self.runs.tune_active(fix_id):
+            # Run by "trace fix" in another process, or by a host that was killed. The model may think for minutes.
+            if fixing.seconds_since_update(self.ws, fix_id) > 600:
+                doc["state"] = "stopped"
+        return doc
+
+    def list_fixes(self) -> Reply:
+        keep = ("id", "scenario", "target", "simulated", "state", "started_at", "outcome", "runs_done", "model")
+        return Reply(body=[{**{k: d.get(k) for k in keep}, "experiments": len(d["experiments"])}
+                           for d in fixing.list_fixes(self.ws)])
+
+    def get_fix(self, fix_id: str) -> Reply:
+        return Reply(body=self._load_fix(fix_id))
+
+    def stop_fix(self, fix_id: str) -> Reply:
+        self._load_fix(fix_id)
+        ok = self.runs.stop_tune(fix_id)
+        return Reply(body={"ok": ok, "detail": "stop requested" if ok else "not running in this server"})
+
+    def save_fix(self, fix_id: str) -> Reply:
+        try:
+            name, path = fixing.fixed_scenario(self.ws, self._load_fix(fix_id))
+        except (fixing.FixError, WorkspaceError) as exc:
+            raise ApiError(400, str(exc)) from None
+        return Reply(status=201, body={"name": name, "path": self.ws.relpath(path)})
+
     def _load_run(self, run_id: str) -> dict:
         if not RUN_ID_RE.match(run_id):
             raise ApiError(400, "invalid run id")
@@ -318,7 +371,8 @@ class TraceApi:
         summary = self._run_summary(run)
         run_out = {k: v for k, v in run.items() if k != "verdict"}
         run_out.update(active=active, verdict_state=summary["verdict"],
-                       trace_available=self._trace_file(run_id) is not None)
+                       trace_available=self._trace_file(run_id) is not None,
+                       why_available=why.available(self.ws, run))
         body = {"run": run_out, "events": events, "verdict": verdict}
         if paged:
             body["next_since"] = (events[-1]["seq"] if limit is not None and len(events) >= limit and events

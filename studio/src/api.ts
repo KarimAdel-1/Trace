@@ -8,7 +8,7 @@
 import type {
   AiDraft, AiExplanation, CompileResult, ContractDetail, ContractSummary, Diagnostic, StreamEvent,
   RegressionResult, RunDetail, RunSummary, ScenarioDetail, ScenarioSummary, Status, Target,
-  Tune, TuneRequest, TuneSummary, Verdict, Why, WhyGroup,
+  Fix, FixSummary, Tune, TuneRequest, TuneSummary, Verdict, Why, WhyGroup,
 } from './types';
 
 export class ApiError extends Error {
@@ -54,6 +54,11 @@ export interface TraceApi {
   startTune(req: TuneRequest): Promise<{ tune_id: string }>;
   stopTune(id: string): Promise<{ ok: boolean }>;
   saveTune(id: string): Promise<{ name: string; path: string }>;
+  fixes(): Promise<FixSummary[]>;
+  fix(id: string): Promise<Fix>;
+  startFix(req: { scenario: string; target: string }): Promise<{ fix_id: string }>;
+  stopFix(id: string): Promise<{ ok: boolean }>;
+  saveFix(id: string): Promise<{ name: string; path: string }>;
   explain(runId: string, violationSeq: number): Promise<AiExplanation>;
   draftContract(requirements: string, header?: string): Promise<AiDraft>;
 }
@@ -183,6 +188,7 @@ class HttpApi implements TraceApi {
       ai_model: s.ai_model ? String(s.ai_model) : null,
       workspace: String(s.workspace ?? ''),
       targets: Array.isArray(s.targets) ? s.targets.map(normaliseTarget) : [],
+      recorded: s.recorded ? String(s.recorded) : null,
     };
   }
 
@@ -272,6 +278,7 @@ class HttpApi implements TraceApi {
       verdict: verdict ? { passed: Boolean(verdict.passed), expectations: verdict.expectations ?? [] } : null,
       active,
       trace_available: Boolean(rawRun.trace_available),
+      why_available: Boolean(rawRun.why_available),
       error: verdict && typeof verdict.error === 'string' ? verdict.error : null,
       summary: verdict && typeof verdict.summary === 'string' ? verdict.summary : null,
     };
@@ -337,6 +344,26 @@ class HttpApi implements TraceApi {
 
   tune(id: string): Promise<Tune> {
     return this.request('GET', `/api/tunes/${encodeURIComponent(id)}`);
+  }
+
+  fixes(): Promise<FixSummary[]> {
+    return this.request('GET', '/api/fixes');
+  }
+
+  fix(id: string): Promise<Fix> {
+    return this.request('GET', `/api/fixes/${encodeURIComponent(id)}`);
+  }
+
+  startFix(req: { scenario: string; target: string }): Promise<{ fix_id: string }> {
+    return this.request('POST', '/api/fixes', req);
+  }
+
+  stopFix(id: string): Promise<{ ok: boolean }> {
+    return this.request('POST', `/api/fixes/${encodeURIComponent(id)}/stop`, {});
+  }
+
+  saveFix(id: string): Promise<{ name: string; path: string }> {
+    return this.request('POST', `/api/fixes/${encodeURIComponent(id)}/save`, {});
   }
 
   startTune(req: TuneRequest): Promise<{ tune_id: string }> {

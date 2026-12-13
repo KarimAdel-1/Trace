@@ -779,3 +779,47 @@ button.chip[aria-pressed='true'] { background: var(--accent-weak); color: var(--
 .why-facts { margin: 8px 0 0; color: var(--text-2); font-size: 12.5px; }
 .why-facts b { color: var(--text); font-weight: 600; }
 .btn.active { border-color: var(--accent); color: var(--accent); }
+
+/* ------------------------------------------------------------------ fix (AI proposes, Trace tests) */
+.fix-form { grid-template-columns: minmax(180px, 1.5fr) minmax(150px, 1fr) auto; }
+.fix-steps { list-style: none; margin: 0; padding: 0; display: grid; }
+.fix-steps > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; position: relative; padding-bottom: 14px; }
+.fix-steps > li:last-child { padding-bottom: 0; }
+.fix-steps > li:not(:last-child)::before { content: ''; position: absolute; left: 13px; top: 40px; bottom: -12px; width: 2px; background: var(--border-strong); }
+.fix-mark { width: 28px; height: 28px; margin-top: 12px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--border-strong); background: var(--surface); color: var(--text-3); z-index: 1; }
+.fix-mark.good { color: var(--pass); border-color: var(--pass); }
+.fix-mark.bad { color: var(--fail); border-color: var(--fail); }
+.fix-step { padding: 14px 18px 16px; display: grid; gap: 12px; }
+.fix-title { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
+.fix-title h2 { margin: 0 4px 0 0; font-size: 15px; font-weight: 650; }
+.fix-change { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 12px; color: var(--text-2); }
+.fix-change b { color: var(--text); }
+.fix-said { border-radius: 8px; background: var(--ai-weak); padding: 10px 14px; display: grid; gap: 6px; justify-items: start; }
+.fix-said p { margin: 0; line-height: 1.5; max-width: 100ch; color: var(--text-2); }
+.fix-said p:first-of-type { color: var(--text); }
+.fix-scroll { overflow-x: auto; }
+.fix-pred { width: auto; min-width: min(560px, 100%); }
+.fix-wrong { color: var(--fail); }
+.fix-measured { display: grid; gap: 10px; }
+.fix-source { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fix-run { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 12px; color: var(--text); text-decoration: none; }
+.fix-run:hover { background: var(--surface-2); }
+.fix-run.good svg { color: var(--pass); }
+.fix-run.bad svg { color: var(--fail); }
+.fix-bars { display: grid; gap: 6px; }
+.fix-bar { display: grid; grid-template-columns: 150px minmax(80px, 340px) auto; gap: 12px; align-items: center; justify-content: start; font-size: 12.5px; }
+/* 40 % of the track is the deadline, so a late reply is visibly past the line. */
+.fix-bar .track { position: relative; height: 8px; background: var(--surface-3); border-radius: 4px; }
+.fix-bar .track i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--series-1); }
+.fix-bar .track i.bad { background: var(--fail); }
+.fix-bar .track u { position: absolute; left: 40%; top: -3px; bottom: -3px; width: 2px; background: var(--text-2); }
+.fix-cause { margin: 0; color: var(--text-2); line-height: 1.5; max-width: 110ch; }
+.fix-cause b { color: var(--text); }
+.fix-history a { grid-template-columns: minmax(140px, 1fr) 170px 110px 140px 100px; }
+@media (max-width: 760px) {
+  .fix-form { grid-template-columns: 1fr; }
+  .fix-bar { grid-template-columns: 1fr; gap: 3px; }
+  .fix-history a { grid-template-columns: 1fr auto; }
+  .fix-steps > li { grid-template-columns: minmax(0, 1fr); }
+  .fix-steps > li::before, .fix-mark { display: none; }
+}

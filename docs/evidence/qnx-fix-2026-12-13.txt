@@ -1,0 +1,105 @@
+trace fix on QNX 8.0.0 in QEMU (x86_64, 1 vCPU, instruction-counted time), 2026-12-13
+Model: gpt-6.2-sol. Timings are emulated. Each case was started 5 times; every completed attempt is listed.
+
+The model sees the launch set, the traffic, the contracts and the measurements. It is not given the scenario's name,
+description or comments. It can change only the priorities of observed components. The contracts decide.
+
+Four attempts are not in the table because they did not complete, for reasons outside the loop: a first robot arm attempt with
+the mock robot not started ("no replies were observed"), and the fifth attempt of each case, which stopped when the PC's disk was
+full and was then repeated.
+
+case                    outcome           experiments (change: result)                                  predictions right
+priority_inversion      fixed             fusion 31: held (3 runs)                                      3 of 3
+priority_inversion      fixed             fusion 31: held (3 runs)                                      3 of 3
+priority_inversion      fixed             fusion 31: held (3 runs)                                      3 of 3
+priority_inversion      fixed             fusion 31: held (3 runs)                                      3 of 3
+priority_inversion      fixed             fusion 31: held (3 runs)                                      3 of 3
+priority_overcorrected  fixed             radar 41: broken (1 run); fusion 34: held (3 runs)            5 of 6
+priority_overcorrected  fixed             radar 41: broken (1 run); fusion 34: held (3 runs)            5 of 6
+priority_overcorrected  fixed             radar 41: broken (1 run); fusion 34: held (3 runs)            5 of 6
+priority_overcorrected  fixed             radar 41: broken (1 run); fusion 34: held (3 runs)            5 of 6
+priority_overcorrected  fixed             radar 41: broken (1 run); fusion 34: held (3 runs)            5 of 6
+arm_ai_contract         no_priority_fix   none proposed
+arm_ai_contract         no_priority_fix   none proposed
+arm_ai_contract         no_priority_fix   none proposed
+arm_ai_contract         no_priority_fix   none proposed
+arm_ai_contract         no_priority_fix   none proposed
+
+====================================================================================================
+A wrong idea, measured, then the fix
+====================================================================================================
+TRACE  fix priority_overcorrected → 127.0.0.1:7878
+      the AI proposes, Trace runs it, the contracts decide · up to 5 experiments, 3 clean runs to accept one
+
+  The system as it is
+      ✗ run 1   slowest: BRAKE_INIT 41 µs of 5.00 ms  BRAKE_REQ 3.54 ms of 5.00 ms  RADAR_FRAME 3.60 ms of 2.00 ms   RADAR_FRAME timing.reply_within x236
+          236 late RADAR_FRAME: brake_ctrl had the CPU at priority 40 for 2.21 ms, while fusion was ready to run at priority 35. fusion runs at 35 here because it inherits the priority of radar, which sent the request. brake_ctrl runs at 40 because fusion sent it BRAKE_REQ at that priority.
+
+  asking the model for the next experiment ...
+
+  Experiment 1   radar unset → 41
+      RADAR_FRAME missed its 2 ms deadline in 236 of 237 requests. The trace summary shows brake_ctrl running for 2.21 ms at the priority 40 it inherited from fusion's BRAKE_REQ while fusion was ready at the priority 35 it inherited from radar.
+      Raising radar to 41 should let fusion inherit 41 on RADAR_FRAME and preempt brake_ctrl running at 40. That preemption could delay brake replies, but the worst observed BRAKE_REQ had 1,456 µs of margin and the worst observed BRAKE_INIT had 4,959 µs.
+      predicts: BRAKE_INIT met, BRAKE_REQ met, RADAR_FRAME met
+      ✗ run 1   slowest: BRAKE_INIT 34 µs of 5.00 ms  BRAKE_REQ 3.59 ms of 5.00 ms  RADAR_FRAME 3.64 ms of 2.00 ms   RADAR_FRAME timing.reply_within x236
+          236 late RADAR_FRAME: brake_ctrl had the CPU at priority 40 for 2.21 ms, while fusion was ready to run at priority 35. fusion runs at 35 here because it inherits the priority of radar, which sent the request. brake_ctrl runs at 40 because fusion sent it BRAKE_REQ at that priority.
+
+  asking the model for the next experiment ...
+
+  Experiment 2   fusion 40 → 34
+      RADAR_FRAME missed its 2,000 µs deadline on 236 of 237 requests: brake_ctrl ran at inherited priority 40 for 2,210 µs while fusion was ready at inherited priority 35. Setting radar to 41 did not change fusion's observed effective priority of 35 or the miss count.
+      If the BRAKE_REQ sender runs at 34, brake_ctrl should inherit 34, allowing the RADAR_FRAME handler at 35 to preempt it while brake_ctrl still outranks cpu_hog at 30 and the sender meets the minimum priority of 15. This could increase brake reply latency; the original worst BRAKE_REQ had 1,456 µs of margin, so recheck both brake deadlines.
+      predicts: BRAKE_INIT met, BRAKE_REQ met, RADAR_FRAME met
+      ✓ run 1   slowest: BRAKE_INIT 41 µs of 5.00 ms  BRAKE_REQ 3.67 ms of 5.00 ms  RADAR_FRAME 55 µs of 2.00 ms
+      ✓ run 2   slowest: BRAKE_INIT 41 µs of 5.00 ms  BRAKE_REQ 3.60 ms of 5.00 ms  RADAR_FRAME 54 µs of 2.00 ms
+      ✓ run 3   slowest: BRAKE_INIT 41 µs of 5.00 ms  BRAKE_REQ 3.60 ms of 5.00 ms  RADAR_FRAME 55 µs of 2.00 ms
+
+  FIXED  run fusion at priority 34. Every contract held in 3 of 3 runs.
+
+  5 runs · gpt-6.2-sol · stored as fix-priority_overcorrected-20261213-025928-7e7d
+
+
+====================================================================================================
+Fixed at the first attempt
+====================================================================================================
+TRACE  fix priority_inversion → 127.0.0.1:7878
+      the AI proposes, Trace runs it, the contracts decide · up to 5 experiments, 3 clean runs to accept one
+
+  The system as it is
+      ✗ run 1   slowest: BRAKE_INIT 93 µs of 5.00 ms  BRAKE_REQ 11.52 ms of 5.00 ms  RADAR_FRAME 54 µs of 2.00 ms   BRAKE_REQ prio.min x474, BRAKE_REQ timing.reply_within x3
+          3 late BRAKE_REQ: cpu_hog had the CPU at priority 30 for 7.06 ms, while brake_ctrl was ready to run at priority 10. brake_ctrl runs at 10 here because it inherits the priority of fusion, which sent the request.
+
+  asking the model for the next experiment ...
+
+  Experiment 1   fusion 10 → 31
+      All 474 BRAKE_REQ sends were at priority 10, below the required minimum of 15, and three replies missed the 5,000 µs deadline, with a worst latency of 11,517 µs. For the late replies, Trace reports that cpu_hog ran at priority 30 for 7.06 ms while brake_ctrl was ready at priority 10, inherited from fusion.
+      Setting fusion to 31 should meet the sender minimum and let brake_ctrl inherit a priority above cpu_hog’s 30. Radar’s observed priority of 35 remains higher than fusion’s new base priority, but verify the 2,000 µs RADAR_FRAME deadline because a synchronous brake request can still block fusion.
+      predicts: BRAKE_INIT met, BRAKE_REQ met, RADAR_FRAME met
+      ✓ run 1   slowest: BRAKE_INIT 41 µs of 5.00 ms  BRAKE_REQ 4.53 ms of 5.00 ms  RADAR_FRAME 53 µs of 2.00 ms
+      ✓ run 2   slowest: BRAKE_INIT 41 µs of 5.00 ms  BRAKE_REQ 3.60 ms of 5.00 ms  RADAR_FRAME 53 µs of 2.00 ms
+      ✓ run 3   slowest: BRAKE_INIT 41 µs of 5.00 ms  BRAKE_REQ 3.61 ms of 5.00 ms  RADAR_FRAME 54 µs of 2.00 ms
+
+  FIXED  run fusion at priority 31. Every contract held in 3 of 3 runs.
+
+  4 runs · gpt-6.2-sol · stored as fix-priority_inversion-20261213-025812-baf7
+
+
+====================================================================================================
+A problem that priorities cannot fix (third-party robot arm)
+====================================================================================================
+TRACE  fix arm_ai_contract → 127.0.0.1:7878
+      the AI proposes, Trace runs it, the contracts decide · up to 5 experiments, 3 clean runs to accept one
+
+  The system as it is
+      ✗ run 1   slowest: VCR_CMD_MOTION 23.09 ms of 2.00 ms   VCR_CMD_MOTION timing.reply_within x129
+          128 late VCR_CMD_MOTION: control_core waited 20.99 ms for a reply from io-sock (in 3 waits). In the 21.11 ms it ran for only 107 µs and waited for the CPU for 20 µs, so the time went to what it waited for, not to its own work.
+          1 late VCR_CMD_MOTION: trace-agent had the CPU at priority 50 for 1.91 ms, while control_core was ready to run at priority 10. control_core runs at 10 here because it inherits the priority of bench_client, which sent the request. That is Trace itself, so without Trace this reply would have been earlier.
+
+  asking the model for the next experiment ...
+
+  NO PRIORITY CHANGE WILL FIX THIS (the model's conclusion, not a measurement)
+  VCR_CMD_MOTION missed its 2 ms deadline in 129 of 146 requests; in 128 misses, control_core spent 20.99 ms waiting for io-sock across three waits. In the remaining miss, trace-agent ran at priority 50 for 1.91 ms while control_core was ready at the client's inherited priority of 10.
+  Raising the client's priority could reduce preemption by trace-agent, but the dominant delay was spent blocked on io-sock, not waiting for CPU time. The trace gives no basis to expect a change to either adjustable priority to bring those waits within the 2 ms deadline.
+  Look at: Use a .kev capture in System Profiler to identify the socket operation behind the waits. If the reply only acknowledges acceptance, move that I/O off the synchronous reply path; if the reply must confirm completion, investigate an I/O path with a bounded latency that fits the deadline.
+
+  1 runs · gpt-6.2-sol · stored as fix-arm_ai_contract-20261213-030049-92bc

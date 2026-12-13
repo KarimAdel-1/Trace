@@ -22,6 +22,7 @@ import secrets
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable
 
 import yaml
@@ -129,6 +130,15 @@ def first_points(known: list[int], lo: int, hi: int) -> list[int]:
 
 def trial_yaml(model: dict, comp: str, knob: str, value: int) -> str:
     """The scenario with one priority changed. Every contract rule is expected to hold."""
+    # No kernel trace: it is 40 MB per run, and it adds load.
+    return variant_yaml(model, [(comp, knob, value)], name=f"tune_{comp}_{value}",
+                        description=f"{model['name']} with {comp} at priority {value}", trace=False)
+
+
+def variant_yaml(model: dict, changes: list[tuple[str, str, int]], *, name: str, description: str,
+                 trace: bool) -> str:
+    """The scenario with the priorities in ``changes`` (component, knob, value) and nothing else changed."""
+    new = {comp: (knob, value) for comp, knob, value in changes}
     launch = []
     for e in model["launch"]:
         item = {"component": e["component"], "path": e["path"], "args": list(e["args"])}
@@ -136,18 +146,19 @@ def trial_yaml(model: dict, comp: str, knob: str, value: int) -> str:
             item["priority"] = e["priority"]
         if not e.get("observe", True):
             item["observe"] = False
-        if e["component"] == comp:
+        if e["component"] in new:
+            knob, value = new[e["component"]]
             if knob == "priority":
                 item["priority"] = value
             else:
                 item["args"][_flag_index(item["args"], knob)] = str(value)
         launch.append(item)
     doc = {
-        "scenario": f"tune_{comp}_{value}",
-        "description": f"{model['name']} with {comp} at priority {value}",
+        "scenario": name,
+        "description": description,
         "contracts": list(model["contracts"]),
         "duration_ms": model["duration_ms"],
-        "trace": False,                  # 40 MB per run, and it adds load
+        "trace": trace,
         "launch": launch,
         "stubs": list(model["stubs"]),
         "faults": [{k: v for k, v in f.items() if v is not None} for f in model["faults"]],
@@ -259,10 +270,14 @@ def _tunes_dir(ws: Workspace):
 
 
 def save(ws: Workspace, tune: dict) -> None:
-    path = _tunes_dir(ws) / f"{tune['id']}.json"
+    write_doc(_tunes_dir(ws) / f"{tune['id']}.json", tune)
+
+
+def write_doc(path: Path, doc: dict) -> None:
+    """Replace a JSON document in one step, so that a reader never sees half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(tune), encoding="utf-8")
+    tmp.write_text(json.dumps(doc), encoding="utf-8")
     for attempt in range(20):             # Windows refuses the swap while a reader has it open
         try:
             os.replace(tmp, path)
@@ -274,9 +289,10 @@ def save(ws: Workspace, tune: dict) -> None:
 
 
 def load(ws: Workspace, tune_id: str) -> dict | None:
-    if not TUNE_ID_RE.match(tune_id):
-        return None
-    path = _tunes_dir(ws) / f"{tune_id}.json"
+    return read_doc(_tunes_dir(ws) / f"{tune_id}.json") if TUNE_ID_RE.match(tune_id) else None
+
+
+def read_doc(path: Path) -> dict | None:
     for _ in range(20):
         try:
             return json.loads(path.read_text(encoding="utf-8"))
@@ -288,8 +304,12 @@ def load(ws: Workspace, tune_id: str) -> dict | None:
 
 
 def seconds_since_update(ws: Workspace, tune_id: str) -> float:
+    return doc_age(_tunes_dir(ws) / f"{tune_id}.json")
+
+
+def doc_age(path: Path) -> float:
     try:
-        return max(0.0, time.time() - (_tunes_dir(ws) / f"{tune_id}.json").stat().st_mtime)
+        return max(0.0, time.time() - path.stat().st_mtime)
     except OSError:
         return float("inf")
 

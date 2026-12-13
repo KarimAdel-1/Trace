@@ -1,11 +1,12 @@
 # trace_qnx.ai: optional AI assist
 
-An OpenAI model helps with two jobs. It never decides a verdict.
+An OpenAI model helps with three jobs. It never decides a verdict.
 
 | Function | Purpose |
 |---|---|
 | `explain_violation(run, events, violation_seq, *, contract=None, workspace=None)` | Explains a violation. Every claim cites evidence `seq`s, and the citations are checked deterministically. |
 | `draft_contract(requirements, header=None)` | Turns requirements and/or a C header into contract YAML, then validates it with `trace_qnx.contracts.compile_yaml` (up to 2 repair rounds). |
+| `propose.propose_change(facts, *, client)` | Proposes the next experiment for `trace fix`: priorities to change and a prediction per deadline. [`fix.py`](../fix.py) checks it, runs it and lets the contracts decide. |
 | `is_enabled()` / `model_name()` | Studio and `/api/status` use these. |
 | `AIError` | `.status` gives the HTTP status, `.code` a stable reason and `.to_dict()` the `{"error": ...}` body. |
 

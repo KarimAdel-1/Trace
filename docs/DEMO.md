@@ -1,9 +1,9 @@
-# Trace demo video script (target length 2:50, hard limit 3:00)
+# Trace demo video script (target length 2:54, hard limit 3:00)
 
 One story, recorded on a real QNX 8.0 kernel. A brake reply misses its 5 ms deadline. Trace names the thread that
-caused it. The obvious fix breaks the radar instead. Trace then measures the priority that works.
+caused it. The obvious fix breaks the radar instead. Then an AI tries, gets it wrong, learns from the QNX kernel, and gets it right.
 
-The two moments to protect in the edit are the **Why it was late** panel and the **priority map** filling in.
+The two moments to protect in the edit are the **Why it was late** panel and the red **wrong** next to the AI's first prediction.
 Everything else supports them.
 
 ## Recording modes
@@ -28,15 +28,18 @@ record it once and cut the wait.
 - [ ] `trace doctor --target 127.0.0.1:7878` prints `trace-agent 0.1.0 on QNX 8.0.0 x86pc`
 - [ ] Rehearsal, 3 runs each: `priority_inversion` FAIL, `priority_overcorrected` FAIL (on
       `RADAR_FRAME` only), `priority_fixed` PASS. Over 20 runs each on 2026-12-12 all three gave that result every time
-- [ ] One full `trace tune priority_inversion --target 127.0.0.1:7878` done (about 3 minutes), as a fallback for the tune shot
+- [ ] One full `trace tune priority_inversion --target 127.0.0.1:7878` done (about 3 minutes); its map is on screen for 10 seconds
+- [ ] One `trace fix priority_overcorrected --target 127.0.0.1:7878` rehearsed (about 80 seconds). The wrong idea came first in 5 of 5 attempts, but
+      a model can vary. If the live take differs, use the recorded one: `trace demo` opens on it, with "Recorded on QNX 8.0" in the corner
+- [ ] At least 5 GB free on the drives that hold the workspace and `%TEMP%` (40 MB per traced run)
 - [ ] Old runs cleared (rename `examples/brake-by-wire/.trace/`) so the run list is short; keep one
       `.kev` from a rehearsal `priority_inversion` run for the trace shot
-- [ ] `OPENAI_API_KEY` set in `.env` before starting `trace serve` (only for the AI shot)
+- [ ] `OPENAI_API_KEY` set in `.env` before starting `trace serve` (the AI shot needs it)
 - [ ] `$env:TRACE_TARGETS = "127.0.0.1:7878"; trace serve --open` from `examples/brake-by-wire`
 - [ ] VS Code open on `examples/brake-by-wire`, with the three priority scenario files in tabs
 - [ ] A cmd prompt with `qnxsdp-env.bat` loaded, for `traceprinter`
 - [ ] Browser at 1920×1080, zoom 110 %, notifications off; terminal font 16 pt or larger
-- [ ] Record the runs and the tune live. Speed up the tune in the edit and put "sped up" on screen
+- [ ] Record the runs and the AI fix live. Speed up the waits in the edit and put "sped up" on screen
 
 ## Shot list
 
@@ -48,16 +51,16 @@ record it once and cut the wait.
 | **0:40–0:56** | Studio **Run**: `priority_inversion`, target `127.0.0.1:7878`, Run. Timeline fills, bars cross the line, **FAIL** | "A braking system, with some load on the CPU. A few seconds later Trace has checked every message. Four brake replies were late." Say the number on screen |
 | **0:56–1:22** | Scroll to **Why it was late**. Hold on the sentence, then the orange `cpu_hog` bars between "fusion sends" and "fusion continues" | "And this is why. Trace read the QNX kernel trace for us. cpu_hog had the processor at priority 30, while the brake controller was ready and waiting at 10. It was at 10 because it inherited that from fusion, which sent the request." |
 | **1:22–1:44** | `priority_overcorrected` (fusion at 40). Brake bars under the line, radar bars over it, **FAIL**. Show its **Why** sentence | "So raise the priority. That's what we did: 40. The brake is fine now, but the radar is late, more than two hundred times. Now the brake work keeps the radar handler waiting. We moved the bug." |
-| **1:44–2:16** | Back on the first run, click **Find a safe priority**, then **Find the safe range**. The map fills in, sped up, with "sped up" on screen. End on **Run fusion at priority 32** and the green band | "Instead of guessing, let Trace measure it. It runs the system at different priorities and checks every contract each time. Below 31, the brake is late. Above 34, the radar is late. 32 is safe. And our own contract was wrong: we asked for 15." |
-| **2:16–2:28** | Click **Keep as a regression test**; show the new scenario; run it; green **PASS** | "One click keeps that as a test, so nobody can break it quietly." |
-| **2:28–2:42** | The robot arm run `arm_ai_contract` in Studio (`trace serve -w examples/robot-arm`), or [`studio-robot-arm.png`](assets/studio-robot-arm.png). Show `control_core`'s log line (`mean=0.19ms`), then **Why it was late** | "And this is someone else's code: an open-source robot arm controller, unmodified. AI drafted the contract from its header. Its own log says point two milliseconds. Its client waits 22. Trace shows why: it was blocked on the network." |
-| **2:42–2:50** | End card: repository URL, "Apache-2.0", "QNX SDP 8.0" | "Trace. What broke, why, and what fixes it." |
+| **1:44–2:16** | On that run, click **Fix with AI**, then **Find and test a fix**. Cut the waits, with "sped up" on screen. Hold on Experiment 1: **AI predicted: in time, Trace measured: late, wrong**. Then Experiment 2, green, and **Run fusion at priority 34** | "So let's ask an AI. It reads the kernel trace, proposes a change, and has to predict the result. It says: raise the radar. And it's wrong. QNX says 236 replies are still late. So it reads the new trace, changes its mind, and this time every contract holds, three runs out of three. The AI can't touch the contracts, and it can't mark its own homework." |
+| **2:16–2:28** | **Tune** page with the finished priority map. Point at the green band, 31 to 34 | "And without any AI, Trace can map the whole safe range. 31 to 34. The AI's answer is inside it." |
+| **2:28–2:46** | The robot arm: the **Fix with AI** page of `arm_ai_contract` (in `trace demo`, under Earlier fixes): **Priorities cannot fix this**, then the bar at 22 ms and the io-sock sentence | "This is someone else's code: an open-source robot arm, unmodified. Its log says point two milliseconds. Its client waits 22. And here the AI says no: priorities won't fix this, it's blocked on the network. Knowing that saves you a day." |
+| **2:46–2:54** | End card: repository URL, `pip install -e host`, `trace demo` | "Trace. Try it on real QNX runs with one command." |
 
-Running time with transitions: about 2:50.
+Running time with transitions: about 2:54. Read it aloud with a timer before recording.
 
-**Cut list if over 3:00:** shorten 0:12–0:28 to the two highlighted lines, then drop 2:16–2:28.
+**Cut list if over 3:00:** drop 2:16–2:28, then shorten 0:12–0:28 to the two highlighted lines.
 
-**Optional AI shot (10 s):** on a late reply, click **Explain**. Show the badge "AI hypothesis — not evidence" and one hypothesis with its
+**Spare AI shot (10 s):** on a late reply, click **Explain**. Show the badge "AI hypothesis — not evidence" and one hypothesis with its
 event chips. Narration: "An OpenAI model can explain it in words. It gets the measured schedule, and Trace checks every event it cites."
 
 **Read the numbers from your own recording.** Counts and milliseconds vary slightly between runs, so say what is on screen.
@@ -80,6 +83,7 @@ trace run priority_inversion --target 127.0.0.1:7878        # terminal-only take
 trace run priority_overcorrected --target 127.0.0.1:7878
 trace why latest                                            # after a traced run with a late reply
 trace run priority_fixed --target 127.0.0.1:7878
+trace fix priority_overcorrected --target 127.0.0.1:7878
 trace tune priority_inversion --target 127.0.0.1:7878
 trace regress latest
 trace report latest --open

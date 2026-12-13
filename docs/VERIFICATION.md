@@ -99,6 +99,23 @@ everything else running on it. With instruction-counted time, the same `priority
 - The agent never deleted old kernel traces. On the QEMU image they live in RAM, so after about 25 traced
   runs the target ran out of memory. It now keeps only the latest one.
 
+## AI-proposed fixes, 2026-12-13
+
+`trace fix` with `gpt-6.2-sol` on QNX 8.0.0 in QEMU, 5 completed attempts per case. Accepting a change took 3 runs in a row that met every contract.
+[Full output](evidence/qnx-fix-2026-12-13.txt).
+
+| Case | Outcome | Experiments |
+|---|---|---|
+| `priority_inversion` | Fixed, 5 of 5 | `fusion` 31 held |
+| `priority_overcorrected` | Fixed, 5 of 5 | `radar` 41 failed (the model had predicted success), then `fusion` 34 held |
+| `arm_ai_contract` | "No priority change will fix this", 5 of 5 | None proposed. This is the model's conclusion, and it agrees with the kernel trace: 122 of 123 late replies were blocked on `io-sock` in the attempt we recorded |
+
+The `radar` change had no effect because the demo's `radar` sets its own priority when it starts. The scenario does not say so, and the model
+found it out from the measurement. Both answers lie inside the 31 to 34 range that `trace tune` had measured without AI.
+
+Four more attempts did not complete and are not counted: one robot arm run without its mock robot, and three that stopped when the PC's disk was full.
+Three cases show that the loop works. They do not show how often it would succeed on other systems.
+
 ## First pass, 2026-12-09
 
 This table is the earlier log. The repeated runs above replace its 4-run counts.

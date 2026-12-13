@@ -151,6 +151,22 @@ class Store:
                 (utc_now(), json.dumps(verdict), None if passed is None else (1 if passed else 0), run_id))
             self._db.commit()
 
+    def import_run(self, run: dict, events: list[dict]) -> None:
+        """Store a finished run recorded elsewhere, as :meth:`get_run` and :meth:`get_events` returned it."""
+        with self._lock:
+            self.create_run(run["run_id"], run["scenario"], run["target"], run["simulated"], run["scenario_yaml"],
+                            meta=run["meta"])
+            self._db.executemany(
+                "INSERT INTO events(run_id, seq, kind, t_ns, body) VALUES (?, ?, ?, ?, ?)",
+                [(run["run_id"], e["seq"], str(e.get("kind", "?")), e.get("t_ns"),
+                  json.dumps(e, separators=(",", ":"), ensure_ascii=False)) for e in events])
+            self._db.execute(
+                "UPDATE runs SET started_at = ?, finished_at = ?, verdict_json = ?, verdict_passed = ?, violations = ?, "
+                "event_count = ?, target_info = ? WHERE run_id = ?",
+                (run["started_at"], run["finished_at"], json.dumps(run["verdict"]), run["verdict_passed"],
+                 run["violations"], len(events), json.dumps(run["target_info"]), run["run_id"]))
+            self._db.commit()
+
     def delete_run(self, run_id: str) -> bool:
         with self._lock:
             cur = self._db.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))

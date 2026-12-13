@@ -50,6 +50,9 @@ the `.kev`), it does not replace it.
    **Priority search** (`trace tune`): `tune.py` repeats a scenario with one component at different
    priorities, starting beside the priorities already in use, and bisects to the edges of the range in which
    every contract holds.
+   **AI experiments** (`trace fix`): `fix.py` gives a model the measurements and gets back a priority change with a
+   prediction. Code checks the proposal (observed components only, 1 to 63, not tried before), runs it, and returns the
+   result to the model. Only the contract engine can accept a change.
 7. **Evidence & regression** — every run is stored (SQLite) with all events. A failing run becomes a
    regression scenario in one click: same launch set, same faults, same recorded input sequence
    (replayed deterministically by the agent), with `expect` assertions.

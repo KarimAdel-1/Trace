@@ -27,7 +27,7 @@ trace = "trace_qnx.cli:main"
 include = ["trace_qnx*"]
 
 [tool.setuptools.package-data]
-trace_qnx = ["server/static/**/*"]
+trace_qnx = ["server/static/**/*", "demo_data/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

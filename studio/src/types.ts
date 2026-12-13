@@ -292,6 +292,8 @@ export interface Status {
   ai_model: string | null;
   workspace: string;
   targets: Target[];
+  /** set when the workspace holds recorded runs (trace demo): where they were recorded */
+  recorded?: string | null;
 }
 
 export interface ContractSummary {
@@ -387,6 +389,40 @@ export interface Tune {
   contract_gap: { message: string; min_sender_priority: number }[];
 }
 export type TuneSummary = Pick<Tune, 'id' | 'scenario' | 'component' | 'target' | 'simulated' | 'state' | 'started_at' | 'band' | 'runs_done'>;
+
+// ------------------------------------------------------------------ fix (trace fix)
+
+export interface FixTrial extends TuneTrial { causes: WhyGroup[] }
+export interface FixExperiment {
+  changes: Record<string, number>;
+  diagnosis: string;
+  reason: string;
+  /** null: not predicted, or not measured yet */
+  predictions: { message: string; predicted: boolean | null; measured: boolean | null }[];
+  trials: FixTrial[];
+  status: 'running' | 'held' | 'broken';
+}
+export interface Fix {
+  id: string;
+  scenario: string;
+  target: string;
+  simulated: boolean;
+  state: 'running' | 'done' | 'stopped' | 'failed';
+  phase: 'baseline' | 'thinking' | 'testing' | 'finished';
+  error: string | null;
+  model: string | null;
+  started_at: string;
+  runs_done: number;
+  original: Record<string, number | null>;
+  baseline: FixTrial[];
+  experiments: FixExperiment[];
+  pending: FixExperiment | null;
+  outcome: 'fixed' | 'nothing_to_fix' | 'no_priority_fix' | 'not_found' | null;
+  answer: { changes?: Record<string, number>; diagnosis?: string; reason?: string; advice?: string } | null;
+}
+export type FixSummary = Pick<Fix, 'id' | 'scenario' | 'target' | 'simulated' | 'state' | 'started_at' | 'outcome' | 'runs_done' | 'model'>
+  & { experiments: number };
+
 // ------------------------------------------------------------------ why (kernel trace)
 
 export interface WhyGroup {
@@ -464,6 +500,8 @@ export interface RunDetail {
   active?: boolean;
   /** a kernel trace (.kev) was captured and can be downloaded */
   trace_available?: boolean;
+  /** the late replies of this run can be explained from its kernel trace */
+  why_available?: boolean;
   /** host-side failure that ended the run (connection refused, agent error, ...) */
   error?: string | null;
   /** one-line verdict summary from the host */

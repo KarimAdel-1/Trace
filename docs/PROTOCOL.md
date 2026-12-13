@@ -251,6 +251,11 @@ GET  /api/tunes                          stored priority maps, newest first
 GET  /api/tunes/{id}                     the map: points with their runs, the safe range, what breaks on each side
 POST /api/tunes/{id}/stop                {ok}; the finished part is kept
 POST /api/tunes/{id}/save                saves the recommended priority as a regression scenario
+POST /api/fixes                          body {scenario, target, experiments?, repeat?} → {fix_id}; 503 when AI is off
+GET  /api/fixes                          stored AI fixes, newest first
+GET  /api/fixes/{id}                     baseline, experiments with predictions and runs, outcome
+POST /api/fixes/{id}/stop                {ok}
+POST /api/fixes/{id}/save                saves a change that held as a regression scenario
 POST /api/ai/explain                     body {run_id, violation_seq} → {model, summary, hypotheses:[{text, confidence:"high|medium|low", evidence:[seq]}], next_steps:[...], disclaimer}
 POST /api/ai/draft-contract              body {requirements, header?} → {model, yaml, notes:[...], diagnostics}
 ```
