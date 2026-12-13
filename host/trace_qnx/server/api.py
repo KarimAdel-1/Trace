@@ -405,7 +405,7 @@ class TraceApi:
     def make_regression(self, run_id: str, body: dict) -> Reply:
         from trace_qnx.regress import RegressionError, make_regression
         run = self._load_run(run_id)
-        if self.runs.is_active(run_id) or not run.get("finished_at"):
+        if not run.get("finished_at"):
             raise ApiError(409, "the run is still in progress; regressions are made from finished runs")
         name = _require_str(body, "name", optional=True, max_len=63)
         if name is not None and not NAME_RE.match(name):

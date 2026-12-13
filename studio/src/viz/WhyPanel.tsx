@@ -5,7 +5,8 @@ import { errorMessage, getApi } from '../api';
 import type { Why, WhyGroup } from '../types';
 import { fmtUs } from '../lib/format';
 import { useElementSize } from '../lib/hooks';
-import { Spinner } from '../components/ui';
+import { Info, PillTabs, Spinner } from '../components/ui';
+import { GLOSSARY } from '../lib/words';
 
 const OWN = ['trace-agent', 'tracelogger'];
 
@@ -19,9 +20,9 @@ export function WhyLanes({ why }: { why: Why }) {
   const [tip, setTip] = useState<{ x: number; text: string } | null>(null);
   const width = Math.max(300, size.width);
   const narrow = width < 560;
-  const left = narrow ? 122 : 176;
-  const row = narrow ? 21 : 25;
-  const bar = narrow ? 13 : 16;
+  const left = narrow ? 118 : 176;
+  const row = narrow ? 24 : 32;
+  const bar = narrow ? 14 : 20;
   const { from_us: lo, to_us: hi, end_us: end, threads } = why.lanes;
   const x = (us: number) => left + ((us - lo) / (hi - lo)) * (width - left - 6);
   const bottom = threads.length * row + 6;
@@ -56,7 +57,7 @@ export function WhyLanes({ why }: { why: Why }) {
                 </g>
               ) : (
                 <rect key={k} x={x(s.from_us)} width={Math.max(0.8, x(s.to_us) - x(s.from_us))}
-                  y={s.state === 'running' ? y : y + bar / 2 - 3} height={s.state === 'running' ? bar : 6} rx={1.5}
+                  y={s.state === 'running' ? y : y + bar / 2 - 3} height={s.state === 'running' ? bar : 6} rx={3}
                   fill={color} opacity={s.state === 'running' ? 1 : 0.42}
                   onPointerEnter={() => setTip({ x: x((s.from_us + s.to_us) / 2), text: `${t.process} (${t.thread}) ${s.state === 'running' ? 'running' : 'ready, waiting for the CPU'} at priority ${s.priority} for ${fmtUs(s.to_us - s.from_us)}` })} />
               ))}
@@ -76,8 +77,8 @@ export function WhyLanes({ why }: { why: Why }) {
         <span><i style={{ background: 'var(--series-1)' }} />this request</span>
         <span><i style={{ background: 'var(--series-2)' }} />other threads</span>
         <span><i style={{ background: 'var(--text-4)' }} />Trace itself</span>
-        <span><i className="thin" />thin: ready, waiting for the CPU</span>
-        {threads.some((t) => t.segments.some((s) => s.state === 'blocked')) && <span><i className="dashed" />dashed: blocked, waiting for something else</span>}
+        <span><i className="thin" />waiting for the CPU</span>
+        {threads.some((t) => t.segments.some((s) => s.state === 'blocked')) && <span><i className="dashed" />waiting for something else</span>}
       </div>
     </div>
   );
@@ -116,41 +117,28 @@ export function WhyPanel({ runId, onSelect }: { runId: string; onSelect: (seq: n
     return () => { alive = false; };
   }, [runId, seq]);
 
-  if (error) return <div className="callout" style={{ flex: 'none' }}><Cpu size={14} /><span>Why it was late: {error}.</span></div>;
-  if (groups && groups.length === 0) return null;
-  const g = groups?.[pick];
+  if (error) return <div className="callout"><Cpu size={15} /><span>The kernel trace could not explain this: {error}.</span></div>;
+  if (groups && groups.length === 0) return <div className="callout"><Cpu size={15} /><span>The kernel trace shows no single cause for the late replies in this run.</span></div>;
   const need = why?.needs_priority;
   return (
-    <section className="panel why-panel" aria-label="Why it was late">
-      <div className="panel-head">
-        <Cpu size={14} style={{ color: 'var(--text-3)' }} />
-        <h2 className="panel-title">Why it was late</h2>
-        <span className="meta">from the QNX kernel trace</span>
-        <span className="spacer" />
+    <section className="card view-card" aria-label="Why it was late">
+      <div className="view-head">
+        <h2>Who had the CPU</h2><Info tip={`${GLOSSARY.kernelTrace} One row per thread, with its priority.`} />
+        <span className="grow" />
         {groups && groups.length > 1 && (
-          <span className="row" role="group" aria-label="Causes">
-            {groups.map((x, i) => (
-              <button key={x.example_seq} className={`btn btn-sm${i === pick ? ' active' : ''}`} aria-pressed={i === pick} onClick={() => setPick(i)}>
-                {x.process ?? x.verdict} ×{x.count}
-              </button>
-            ))}
-          </span>
+          <PillTabs label="Causes" value={String(pick)} onChange={(k) => setPick(Number(k))}
+            tabs={groups.map((x, i) => ({ key: String(i), label: x.process ?? x.verdict, count: x.count, tip: `${x.count} late ${x.message} replies with this cause` }))} />
         )}
       </div>
-      <div className="panel-body">
-        {!why ? <div className="row muted"><Spinner /> Reading the kernel trace</div> : (
-          <>
-            <p className="why-sentence">{why.sentence}</p>
-            <WhyLanes why={why} />
-            <WhyFacts why={why} />
-            <p className="why-facts">
-              Shown: <button className="seq-link" onClick={() => onSelect(why.violation_seq)}>#{why.violation_seq}</button>
-              {g && g.count > 1 ? `, one of ${g.count} late ${g.message} replies with this cause.` : '.'}
-              {need && <> To stay ahead of {need.process}, {need.component} has to send above priority {need.above}.</>}
-            </p>
-          </>
-        )}
-      </div>
+      {!why ? <div className="row muted"><Spinner /> Reading the kernel trace</div> : (
+        <>
+          <p className="why-sentence">{why.sentence}</p>
+          <WhyLanes why={why} />
+          <WhyFacts why={why} />
+          {need && <p className="why-facts">To stay ahead of {need.process}, {need.component} has to send above priority {need.above}.</p>}
+          <button className="link" onClick={() => onSelect(why.violation_seq)}>Show this reply on the timeline</button>
+        </>
+      )}
     </section>
   );
 }

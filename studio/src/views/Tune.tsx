@@ -1,87 +1,67 @@
 /* Tune: Trace tries one component at many priorities on the target, checks every contract on every
  * run, and shows which priorities work. Everything on this page is measured; no AI is involved. */
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDownToLine, ArrowUpToLine, FlaskConical, Play, Save, SlidersHorizontal, Square, TriangleAlert } from 'lucide-react';
+import { Flag, FlaskConical, Play, Repeat, Save, Square, TriangleAlert } from 'lucide-react';
 import { errorMessage, getApi } from '../api';
-import type { Tune, TuneEdge, TunePoint } from '../types';
-import { useApp } from '../lib/appContext';
-import { defaultTarget } from '../lib/actions';
+import type { Tune, TuneEdge, TunePoint, TuneSummary } from '../types';
+import { runToOpen } from '../lib/experiments';
 import { fmtRelative, fmtUs, plural } from '../lib/format';
 import { useApi, useInterval } from '../lib/hooks';
 import { href, navigate } from '../lib/router';
-import { EmptyState, ErrorState, LoadingRows, SimBadge, Spinner, useToast } from '../components/ui';
+import { ruleCount, ruleVerb } from '../lib/words';
+import { ErrorState, Info, LoadingRows, SimBadge, Spinner, useToast } from '../components/ui';
+import { Column, Fact, HeadCard, PageTitle, SideTree, Tag } from '../components/kit';
 import { chartedMessages, StatusMark, statusWord, TuneMap, worstAt } from '../viz/TuneMap';
-
-const RULE_WORDS: Record<string, string> = {
-  'timing.reply_within': 'replies arrive late',
-  'timing.no_reply': 'gets no reply',
-  'prio.min': 'is sent below its minimum priority',
-  'protocol.order': 'arrives out of order',
-};
+import { TargetPicker } from './Run';
 
 function edgeText(e: TuneEdge, side: 'below' | 'above'): string {
   const b = e.breaks[0];
   const where = `At ${e.value}${e.beyond ? ` and ${side}` : ''}`;
-  if (!b) return `${where}, the runs could not be measured.`;
-  const some = e.status === 'mixed' ? 'sometimes ' : '';
-  return `${where}, ${b.message} ${some}${RULE_WORDS[b.rule] ?? `breaks ${b.rule}`}.`;
+  const shared = e.shared_with.length ? ` That is the priority of ${e.shared_with.join(' and ')}.` : '';
+  if (!b) return `${where}, the runs could not be measured.${shared}`;
+  return `${where}, ${b.message} ${e.status === 'mixed' ? 'sometimes ' : ''}${ruleVerb(b.rule)}.${shared}`;
 }
 
-/** The run worth opening for a priority: a failing one if there is one, else the latest. */
-function runToOpen(p: TunePoint): string {
-  const late = (i: number) => Object.values(p.trials[i].latency).reduce((n, l) => n + l.late, 0);
-  let best = p.trials.length - 1;
-  if (p.status !== 'safe') p.trials.forEach((t, i) => { if (t.violations.length && (!p.trials[best].violations.length || late(i) > late(best))) best = i; });
-  return p.trials[best].run_id;
+function bandText(t: TuneSummary): string {
+  if (t.band) return `${t.band.lo} to ${t.band.hi} works`;
+  return t.state === 'running' ? 'Running' : t.state === 'failed' ? 'Could not run' : 'No priority works';
 }
 
-export function TunePage({ id, initialScenario }: { id?: string; initialScenario?: string }) {
+export function TunePage({ id, initialScenario, fresh }: { id?: string; initialScenario?: string; fresh?: boolean }) {
   const list = useApi((api) => api.tunes(), [id]);
-  const latest = list.data?.[0]?.id;
-  const shown = id ?? (initialScenario ? undefined : latest);
-
+  const [query, setQuery] = useState('');
+  const setup = !id && (fresh || initialScenario !== undefined || list.data?.length === 0);
+  const shown = id ?? (setup ? undefined : list.data?.[0]?.id);
+  const q = query.trim().toLowerCase();
   return (
-    <div className="page tune-page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Tune a priority</h1>
-          <p className="page-sub">Trace runs the scenario at different priorities, checks every contract each time, and finds the range that works.</p>
-        </div>
-      </div>
-      <TuneForm initialScenario={initialScenario} />
+    <div className="page">
+      <SideTree query={query} onQuery={setQuery} placeholder="Search..." empty={list.data ? 'Nothing tuned yet.' : 'Loading…'}
+        groups={[{ title: 'Tunes', nodes: (list.data ?? []).filter((t) => !q || `${t.component} ${t.scenario}`.toLowerCase().includes(q)).map((t) => ({
+          key: t.id, label: `${t.component} in ${t.scenario}`, tone: t.state === 'running' ? 'blue' as const : t.band ? 'green' as const : 'red' as const,
+          current: t.id === shown, href: href({ name: 'tune', id: t.id }),
+          tip: `${bandText(t)}, ${plural(t.runs_done, 'run')}, ${fmtRelative(Date.parse(t.started_at))}`,
+        })) }]}
+        action={{ label: 'New tune', href: '#/tune?new' }} />
       {shown ? <TuneResult key={shown} id={shown} onSettled={list.reload} />
-        : list.status === 'error' ? <section className="panel"><ErrorState message={list.error} onRetry={list.reload} /></section>
-          : !list.data ? <section className="panel"><LoadingRows rows={5} /></section>
-            : (
-              <section className="panel">
-                <EmptyState icon={<SlidersHorizontal size={18} />} title={initialScenario ? 'Ready to tune' : 'Nothing tuned yet'}>
-                  Pick a scenario and the component whose priority is in question, then start. Each priority takes about one scenario run.
-                </EmptyState>
-              </section>
-            )}
-      {(list.data?.length ?? 0) > 1 && (
-        <section className="panel" aria-label="Earlier tunes">
-          <div className="panel-head"><h2 className="panel-title">Earlier tunes</h2></div>
-          <div className="tune-history">
-            {list.data!.map((t) => (
-              <a key={t.id} href={href({ name: 'tune', id: t.id })} aria-current={t.id === shown ? 'true' : undefined}>
-                <b className="mono">{t.component}</b>
-                <span className="muted mono ellipsis">{t.scenario}</span>
-                <span>{t.band ? `safe ${t.band.lo} to ${t.band.hi}` : t.state === 'running' ? 'running' : t.state === 'failed' ? 'failed' : 'no safe priority'}</span>
-                <span className="muted">{t.simulated ? 'simulator' : t.target}</span>
-                <span className="muted">{plural(t.runs_done, 'run')}</span>
-                <span className="muted">{fmtRelative(Date.parse(t.started_at))}</span>
-              </a>
-            ))}
-          </div>
-        </section>
-      )}
+        : setup ? <TuneSetup initialScenario={initialScenario} /> : (
+          <>
+            <PageTitle title="Tune" />
+            <section className="card">{list.status === 'error' ? <ErrorState message={list.error} onRetry={list.reload} /> : <LoadingRows rows={6} />}</section>
+          </>
+        )}
     </div>
   );
 }
 
-function TuneForm({ initialScenario }: { initialScenario?: string }) {
-  const { status } = useApp();
+// ------------------------------------------------------------------ start
+
+const HOW: [string, string][] = [
+  ['Try', 'Trace runs the test with the program at several priorities, more than once each.'],
+  ['Check', 'Every message of every run is checked against the contracts.'],
+  ['Answer', 'You get the range that works, the best value in it, and what breaks outside it.'],
+];
+
+function TuneSetup({ initialScenario }: { initialScenario?: string }) {
   const toast = useToast();
   const scenarios = useApi((api) => api.scenarios(), []);
   const [scenario, setScenario] = useState(initialScenario ?? '');
@@ -94,9 +74,6 @@ function TuneForm({ initialScenario }: { initialScenario?: string }) {
   useEffect(() => {
     if (!scenario && usable.length) setScenario((usable.find((s) => s.name.startsWith('priority_inversion')) ?? usable[0]).name);
   }, [scenario, usable]);
-  useEffect(() => {
-    if (!target && status) setTarget(defaultTarget(status));
-  }, [status, target]);
   const detail = useApi(async (api) => (scenario ? api.scenario(scenario) : null), [scenario]);
   const components = detail.data?.name === scenario ? detail.data.components : [];
   useEffect(() => {
@@ -115,37 +92,35 @@ function TuneForm({ initialScenario }: { initialScenario?: string }) {
   };
 
   return (
-    <form className="panel tune-form" onSubmit={(e) => { e.preventDefault(); void start(); }}>
-      <div className="field">
-        <label htmlFor="tn-sc">Scenario</label>
-        <select id="tn-sc" className="select mono" value={scenario} onChange={(e) => setScenario(e.target.value)}>
-          {usable.map((s) => <option key={s.name}>{s.name}</option>)}
-        </select>
+    <>
+      <PageTitle title="New tune" />
+      <HeadCard title="Find the priorities that work"
+        facts={<>
+          <label className="pick"><span>Test</span>
+            <select className="select" value={scenario} onChange={(e) => setScenario(e.target.value)}>{usable.map((s) => <option key={s.name}>{s.name}</option>)}</select>
+          </label>
+          <label className="pick"><span>Program <Info tip="The program whose priority is in question" /></span>
+            <select className="select" value={component} onChange={(e) => setComponent(e.target.value)}>{components.map((c) => <option key={c}>{c}</option>)}</select>
+          </label>
+          <label className="pick"><span>Repeat <Info tip="How many runs for each priority. More runs give a more certain answer." /></span>
+            <select className="select" value={repeat} onChange={(e) => setRepeat(Number(e.target.value))}>
+              {[1, 2, 3, 5, 10].map((n) => <option key={n} value={n}>{plural(n, 'run')}</option>)}
+            </select>
+          </label>
+          <TargetPicker value={target} onChange={setTarget} />
+        </>}
+        actions={<button className="btn btn-primary" onClick={() => void start()} disabled={starting || !component || !scenario}>
+          {starting ? <Spinner label="Starting" /> : <Play size={14} fill="currentColor" />} Find the range</button>}>
+        Everything here is measured. No AI is involved.
+      </HeadCard>
+      <div className="board board-3">
+        {HOW.map(([title, text], i) => <Column key={title} title={title} count={i + 1}><div className="card run-tile how"><p>{text}</p></div></Column>)}
       </div>
-      <div className="field">
-        <label htmlFor="tn-co">Component to vary</label>
-        <select id="tn-co" className="select mono" value={component} onChange={(e) => setComponent(e.target.value)}>
-          {components.map((c) => <option key={c}>{c}</option>)}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="tn-ta">Target</label>
-        <select id="tn-ta" className="select mono" value={target} onChange={(e) => setTarget(e.target.value)}>
-          {(status?.targets ?? []).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="tn-re">Runs per priority</label>
-        <select id="tn-re" className="select mono" value={repeat} onChange={(e) => setRepeat(Number(e.target.value))}>
-          {[1, 2, 3, 5, 10].map((n) => <option key={n}>{n}</option>)}
-        </select>
-      </div>
-      <button className="btn btn-primary" type="submit" disabled={starting || !component || !scenario}>
-        {starting ? <Spinner label="Starting" /> : <Play size={14} />} Find the safe range
-      </button>
-    </form>
+    </>
   );
 }
+
+// ------------------------------------------------------------------ result
 
 function TuneResult({ id, onSettled }: { id: string; onSettled: () => void }) {
   const toast = useToast();
@@ -153,6 +128,7 @@ function TuneResult({ id, onSettled }: { id: string; onSettled: () => void }) {
   const tune = q.data;
   const running = tune?.state === 'running';
   useInterval(q.reload, running ? 700 : null);
+  const [view, setView] = useState<'map' | 'table'>('map');
   const [wasRunning, setWasRunning] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   useEffect(() => {
@@ -161,7 +137,12 @@ function TuneResult({ id, onSettled }: { id: string; onSettled: () => void }) {
   }, [running, wasRunning, tune, onSettled]);
 
   if (!tune) {
-    return <section className="panel">{q.status === 'error' ? <ErrorState message={q.error} onRetry={q.reload} /> : <LoadingRows rows={8} />}</section>;
+    return (
+      <>
+        <PageTitle title="Tune" />
+        <section className="card">{q.status === 'error' ? <ErrorState message={q.error} onRetry={q.reload} /> : <LoadingRows rows={8} />}</section>
+      </>
+    );
   }
 
   const stop = async () => {
@@ -176,51 +157,63 @@ function TuneResult({ id, onSettled }: { id: string; onSettled: () => void }) {
     } catch (e) { toast('error', errorMessage(e)); }
   };
   const messages = chartedMessages(tune);
+  const { band } = tune;
+  const gap = tune.contract_gap[0];
+  const [title, text] = answer(tune);
 
   return (
     <>
-      <section className={`panel tune-hero ${running ? 'running' : tune.band ? 'found' : 'none'}`} aria-live="polite">
-        <Answer tune={tune} />
-        <div className="tune-actions">
-          {tune.simulated && <SimBadge />}
-          {running && <button className="btn btn-danger" onClick={() => void stop()}><Square size={13} /> Stop</button>}
-          {!running && tune.band && (saved
-            ? <a className="btn" href={href({ name: 'scenarios', name2: saved })}><FlaskConical size={14} /> Open the regression test</a>
-            : <button className="btn" onClick={() => void save()}><Save size={14} /> Keep as a regression test</button>)}
-        </div>
-      </section>
+      <PageTitle title={`${tune.component} in ${tune.scenario}`} value={view} onNav={(k) => setView(k as 'map' | 'table')} nav={[
+        { key: 'map', label: 'Priority map' }, { key: 'table', label: 'Measurements', tip: 'Every number, with the runs it came from' },
+      ]} />
+      <HeadCard title={title} tone={running ? undefined : band ? 'good' : 'bad'} icon={running ? <Spinner label="Measuring" /> : undefined}
+        tools={tune.simulated ? <SimBadge /> : undefined}
+        facts={<>
+          <Fact icon={<Repeat size={16} />}>{plural(tune.runs_done, 'run')} {tune.simulated ? 'in the simulator' : 'on QNX'}</Fact>
+          <Fact icon={<Flag size={15} className="flag" fill="currentColor" />}>{fmtRelative(Date.parse(tune.started_at))}</Fact>
+        </>}
+        actions={running ? <button className="btn btn-stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /> Stop</button>
+          : band ? (saved
+            ? <a className="btn btn-primary" href={href({ name: 'scenarios', name2: saved })}><FlaskConical size={15} /> Open the test</a>
+            : <button className="btn btn-primary" onClick={() => void save()} data-tip="Saves a test that fails if this priority stops working"><Save size={15} /> Keep as a test</button>) : undefined}>
+        {text}
+      </HeadCard>
+      {tune.error && <div className="callout callout-error" role="alert"><TriangleAlert size={15} /><span>{tune.error}</span></div>}
 
-      {tune.error && <div className="callout callout-error" role="alert"><TriangleAlert size={14} /><span>{tune.error}</span></div>}
-
-      <section className="panel" aria-label="Priority map">
-        <div className="panel-head">
-          <h2 className="panel-title">Priority map</h2>
-          <span className="meta">{plural(tune.runs_done, 'run')} of <span className="mono">{tune.scenario}</span> on {tune.simulated ? 'the simulator' : <span className="mono">{tune.target}</span>}</span>
-        </div>
-        <div className="panel-body"><TuneMap tune={tune} onOpen={(p) => navigate({ name: 'runDetail', runId: runToOpen(p) })} /></div>
-      </section>
-
-      {tune.points.length > 0 && (
-        <section className="panel" aria-label="Measurements">
-          <div className="panel-head"><h2 className="panel-title">Measurements</h2><span className="meta">Every number links to the run it came from</span></div>
-          <div style={{ overflowX: 'auto' }}>
-            <table className="table tune-table">
-              <thead><tr><th className="num">Priority</th><th>Result</th>{messages.map((m) => <th key={m} className="num">{m} slowest</th>)}<th>What broke</th><th>Runs</th></tr></thead>
-              <tbody>
-                {tune.points.map((p) => (
-                  <tr key={p.value} className={tune.band?.recommended === p.value ? 'picked' : undefined}>
-                    <td className="num"><b>{p.value}</b></td>
-                    <td><span className="row"><svg width={16} height={16} aria-hidden><StatusMark status={p.status} x={8} y={8} /></svg>{statusWord(p.status)}</span></td>
-                    {messages.map((m) => { const w = worstAt(p, m); return <td key={m} className="num">{w ? <>{fmtUs(w.us)} <span className="muted">{Math.round(w.pct)}%</span></> : '—'}</td>; })}
-                    <td className="mono tune-broke">{broke(p)}</td>
-                    <td><span className="row" style={{ flexWrap: 'wrap' }}>{p.trials.map((t, i) => (
-                      <a key={t.run_id} className="tune-run" title={t.run_id} href={href({ name: 'runDetail', runId: t.run_id })}>{i + 1}</a>
-                    ))}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      {view === 'map' ? (
+        <>
+          <section className="card view-card" aria-label="Priority map">
+            <div className="view-head"><h2>Slowest reply at each priority</h2>
+              <Info tip="Each dot is the slowest reply measured at one priority, as a share of its deadline. Above 100% is late. Click a priority to open its run." /></div>
+            <TuneMap tune={tune} onOpen={(p) => navigate({ name: 'runDetail', runId: runToOpen(p) })} />
+          </section>
+          {band && (tune.below || tune.above || gap) && (
+            <div className="board board-3">
+              {tune.below && <Column title="Too low"><div className="card run-tile"><div className="rt-tags"><Tag tone="red">{tune.below.value}{tune.below.beyond ? ' and below' : ''}</Tag></div><p>{edgeText(tune.below, 'below')}</p></div></Column>}
+              {tune.above && <Column title="Too high"><div className="card run-tile"><div className="rt-tags"><Tag tone="red">{tune.above.value}{tune.above.beyond ? ' and above' : ''}</Tag></div><p>{edgeText(tune.above, 'above')}</p></div></Column>}
+              {gap && <Column title="Improve the contract"><div className="card run-tile"><div className="rt-tags"><Tag tone="amber">Asks for only {gap.min_sender_priority}</Tag></div>
+                <p>Raise <b>min_sender_priority</b> on {gap.message} to {band.lo}, so the contract catches this next time.</p></div></Column>}
+            </div>
+          )}
+        </>
+      ) : (
+        <section className="card table-card" aria-label="Measurements">
+          <table className="table tune-table">
+            <thead><tr><th className="num">Priority</th><th>Result</th>{messages.map((m) => <th key={m} className="num">{m} slowest</th>)}<th>What broke</th><th>Runs</th></tr></thead>
+            <tbody>
+              {tune.points.map((p) => (
+                <tr key={p.value} className={band?.recommended === p.value ? 'picked' : undefined}>
+                  <td className="num"><b>{p.value}</b></td>
+                  <td><span className="row"><svg width={16} height={16} aria-hidden><StatusMark status={p.status} x={8} y={8} /></svg>{statusWord(p.status)}</span></td>
+                  {messages.map((m) => { const w = worstAt(p, m); return <td key={m} className="num">{w ? <>{fmtUs(w.us)} <span className="muted">{Math.round(w.pct)}%</span></> : '—'}</td>; })}
+                  <td className="tune-broke">{broke(p)}</td>
+                  <td><span className="row">{p.trials.map((t, i) => (
+                    <a key={t.run_id} className="tune-run" data-tip={`Open run ${i + 1} at priority ${p.value}`} href={href({ name: 'runDetail', runId: t.run_id })}>{i + 1}</a>
+                  ))}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
       )}
     </>
@@ -229,47 +222,24 @@ function TuneResult({ id, onSettled }: { id: string; onSettled: () => void }) {
 
 function broke(p: TunePoint): string {
   const n = new Map<string, number>();
-  for (const t of p.trials) for (const v of t.violations) n.set(`${v.message} ${v.rule}`, (n.get(`${v.message} ${v.rule}`) ?? 0) + v.count);
+  for (const t of p.trials) for (const v of t.violations) n.set(`${v.message}|${v.rule}`, (n.get(`${v.message}|${v.rule}`) ?? 0) + v.count);
   const err = p.trials.find((t) => t.error)?.error;
-  return [...n].map(([k, c]) => `${k} ×${c}`).join(', ') || err || '';
+  return [...n].map(([k, c]) => `${k.split('|')[0]}: ${ruleCount(k.split('|')[1], c)}`).join(', ') || err || '';
 }
 
-function Answer({ tune }: { tune: Tune }) {
+/** Title and sentence for the top card. */
+function answer(tune: Tune): [string, string] {
   const { band } = tune;
   if (tune.state === 'running') {
-    return (
-      <div className="tune-answer">
-        <div className="big"><Spinner label="Measuring" /> {tune.next !== null ? <>Measuring {tune.component} at priority {tune.next}</> : 'Measuring'}</div>
-        <p>{plural(tune.runs_done, 'run')} done.{band ? ` Safe so far from ${band.lo} to ${band.hi}.` : ''}</p>
-      </div>
-    );
+    return [tune.next !== null ? `Measuring ${tune.component} at priority ${tune.next}` : 'Measuring',
+      `${plural(tune.runs_done, 'run')} done.${band ? ` Safe so far from ${band.lo} to ${band.hi}.` : ''}`];
   }
   if (!band) {
-    return (
-      <div className="tune-answer">
-        <div className="big">{tune.state === 'failed' ? 'The tune could not run' : `No priority for ${tune.component} meets every contract`}</div>
-        {tune.state !== 'failed' && <p>Priority alone does not solve this between {tune.lo} and {tune.hi}. Look at what breaks in the table, then change the load, the deadline or the design.</p>}
-      </div>
-    );
+    return tune.state === 'failed' ? ['The tune could not run', '']
+      : [`No priority for ${tune.component} meets every contract`, `Priority alone does not solve this between ${tune.lo} and ${tune.hi}. See what breaks under Measurements, then change the load, the deadline or the design.`];
   }
   const safeRuns = tune.points.filter((p) => p.value >= band.lo && p.value <= band.hi).reduce((n, p) => n + p.trials.length, 0);
-  const gap = tune.contract_gap[0];
-  return (
-    <div className="tune-answer">
-      <div className="big">Run {tune.component} at priority <em>{band.recommended}</em></div>
-      <p>
-        {band.lo === band.hi ? `Every contract was met at ${band.lo}` : `Every contract was met from ${band.lo} to ${band.hi}`}, in {safeRuns === 1 ? '1 run' : `all ${safeRuns} runs`}.
-        {tune.current !== null && (tune.current < band.lo || tune.current > band.hi) ? ` Today it runs at ${tune.current}.` : ''}
-      </p>
-      <ul>
-        {tune.above && <li><ArrowUpToLine size={14} aria-hidden /><span>{edgeText(tune.above, 'above')}{shared(tune.above)}</span></li>}
-        {tune.below && <li><ArrowDownToLine size={14} aria-hidden /><span>{edgeText(tune.below, 'below')}{shared(tune.below)}</span></li>}
-        {gap && <li className="gap"><TriangleAlert size={14} aria-hidden /><span>The contract only asks for {gap.min_sender_priority}. Raise <code>min_sender_priority</code> on {gap.message} to {band.lo}.</span></li>}
-      </ul>
-    </div>
-  );
-}
-
-function shared(e: TuneEdge): string {
-  return e.shared_with.length ? ` That is the priority of ${e.shared_with.join(' and ')}.` : '';
+  const outside = tune.current !== null && (tune.current < band.lo || tune.current > band.hi);
+  return [`Run ${tune.component} at priority ${band.recommended}`,
+    `Every contract was met ${band.lo === band.hi ? `at ${band.lo}` : `from ${band.lo} to ${band.hi}`}, in ${safeRuns === 1 ? '1 run' : `all ${safeRuns} runs`}.${outside ? ` Today it runs at ${tune.current}.` : ''}`];
 }

@@ -293,13 +293,14 @@ def hex_dump(payload_hex: str | None, size: int | None = None) -> str:
     rows = []
     for off in range(0, len(data), 16):
         chunk = data[off:off + 16]
-        hexpart = " ".join(f"{b:02x}" for b in chunk)
+        cells = "".join(f"<td>{b:02x}</td>" for b in chunk) + "<td></td>" * (16 - len(chunk))
         ascii_part = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
-        rows.append(f"{off:04x}  {hexpart:<47}  {ascii_part}")
+        rows.append(f'<tr><th>{off:04x}</th>{cells}<td class="txt">{esc(ascii_part)}</td></tr>')
     note = ""
     if size and size > len(data):
-        note = f"\n... {size - len(data)} more bytes not captured (evidence keeps the first {len(data)})"
-    return f'<pre class="hex">{esc(chr(10).join(rows) + note)}</pre>'
+        note = (f'<div class="muted small">{size - len(data)} more bytes not captured '
+                f'(evidence keeps the first {len(data)})</div>')
+    return f'<div class="hex"><table>{"".join(rows)}</table>{note}</div>'
 
 
 def decoded_table(decoded: object, highlight: str | None = None) -> str:
@@ -653,12 +654,12 @@ html{background:var(--page)}
 body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink)}
 main{max-width:1120px;margin:0 auto;padding:28px 32px 64px;background:var(--surface);min-height:100vh;
 box-shadow:0 0 0 1px rgba(11,11,11,.06)}
-code,pre{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12.5px}
+code,pre{font-family:inherit;font-variant-numeric:tabular-nums;font-size:13px}
 a{color:var(--accent)}
 h1{font-size:28px;margin:6px 0 14px;letter-spacing:-.01em}
 h2{font-size:17px;margin:34px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);display:inline-flex;gap:8px;align-items:center}
 .why{border:1px solid var(--line,#8884);border-radius:8px;padding:12px 16px;margin:10px 0}
-.why svg{width:100%;height:auto;font:12px ui-monospace,Consolas,monospace}.why svg text{fill:currentColor}
+.why svg{width:100%;height:auto;font:12px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}.why svg text{fill:currentColor}
 .why .p,.why .t{opacity:.65}.why .t{font-size:11px}.why .at{stroke:currentColor;opacity:.45;stroke-dasharray:4 3}
 .why rect{fill:#2a78d6}.why rect.other{fill:#d0661a}.why rect.own{fill:#8a94a2}.why rect.ready{opacity:.4}
 .why rect.blocked{fill:none;stroke:currentColor;stroke-opacity:.4;stroke-dasharray:3 3}
@@ -684,7 +685,7 @@ table.grid-table{width:100%;border-collapse:collapse;font-size:13px}
 .grid-table.compact td{padding:3px 8px}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 td.ev{max-width:260px}
-a.seq{font-family:ui-monospace,Consolas,monospace;font-size:12px;text-decoration:none;background:#eef3fb;
+a.seq{font-variant-numeric:tabular-nums;font-size:12px;text-decoration:none;background:#eef3fb;
 border-radius:4px;padding:0 4px;margin-right:2px;white-space:nowrap}
 .count{background:var(--ink);color:#fff;border-radius:10px;padding:0 8px;font-size:12px;font-weight:600}
 .ok-note{color:var(--good);font-weight:600}
@@ -692,7 +693,7 @@ border-radius:4px;padding:0 4px;margin-right:2px;white-space:nowrap}
 .violation{border:1px solid var(--line);border-left:4px solid var(--crit);border-radius:8px;padding:12px 16px;margin:12px 0;break-inside:avoid}
 .violation.sev-warning{border-left-color:#d28e05}
 .vh{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline}
-.rule{font-family:ui-monospace,Consolas,monospace;font-weight:700;font-size:14px}
+.rule{font-variant-numeric:tabular-nums;font-weight:700;font-size:14px}
 .sev{font-weight:700;color:var(--crit);font-size:12px;text-transform:uppercase}.sev-warning .sev{color:var(--warn)}
 .where{color:var(--ink2)}.when{margin-left:auto}
 .vmsg{margin:6px 0 10px;font-size:14.5px}
@@ -701,10 +702,13 @@ border-radius:4px;padding:0 4px;margin-right:2px;white-space:nowrap}
 code.obs{color:var(--crit);font-weight:600}
 .evidence{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
 .payload{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-top:6px}
-pre.hex{margin:0;background:#f4f4f4;border-radius:6px;padding:8px 10px;line-height:1.45;overflow-x:auto}
+.hex{background:#f4f4f4;border-radius:6px;padding:8px 10px;overflow-x:auto}
+.hex table{border-collapse:collapse;font-size:12.5px;line-height:1.5}
+.hex td,.hex th{padding:0;min-width:21px;text-align:center;font-weight:400}
+.hex th{color:var(--ink2);text-align:left;padding-right:10px}.hex td.txt{text-align:left;padding-left:12px;letter-spacing:.08em;white-space:pre}
 table.decoded{border-collapse:collapse;font-size:12.5px}
 .decoded th{text-align:left;color:var(--ink2);font-weight:500;padding:2px 12px 2px 0}
-.decoded td{font-family:ui-monospace,Consolas,monospace;padding:2px 0}
+.decoded td{font-variant-numeric:tabular-nums;padding:2px 0}
 .decoded tr.hl td,.decoded tr.hl th{color:var(--crit);font-weight:700}
 figure{margin:16px 0 0}
 svg.chart{width:100%;height:auto;display:block}
@@ -718,7 +722,7 @@ svg.chart{width:100%;height:auto;display:block}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .sw{width:10px;height:10px;border-radius:50%;display:inline-block}
 .ring{width:12px;height:12px;border-radius:50%;border:2px solid;display:inline-block}
-.kind{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;padding:0 5px;border-radius:4px;background:#f0f0f0}
+.kind{font-variant-numeric:tabular-nums;font-size:11.5px;padding:0 5px;border-radius:4px;background:#f0f0f0}
 .k-violation{background:#fdeeee;color:#8f1d1d}.k-fault{background:#fff4dc;color:#7a5200}.k-mark{background:#eef3fb;color:var(--accent)}
 .k-component{background:#eef8ef;color:var(--good)}
 tr.r-violation td{background:#fff8f8}

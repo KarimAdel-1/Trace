@@ -133,7 +133,7 @@ from the real QNX scheduler.
   reaches the target. For explanations: structured JSON output, a bounded evidence pack, and a validation
   pass that drops citations outside the pack and downgrades uncited hypotheses.
 - **Verification without hardware:** a parity test runs the same observations through the C
-  engine and the Python simulator's checker and requires identical events. CI runs 438 Python
+  engine and the Python simulator's checker and requires identical events. CI runs 439 Python
   tests, the engine suite, a strict syntax check of all QNX sources and the Studio build.
 - **A real QNX 8.0 target on any Windows PC:** an `mkifs` buildfile for a RAM-only QNX 8.0 boot
   image (kernel, PCI, virtio networking via io-sock, serial shell, `tracelogger`, the agent, shim

@@ -17,10 +17,11 @@ interface Props {
 
 export function LatencyCharts({ model, version, spanNs, deadlineNs, selectedSeq, onSelect }: Props) {
   const [ref, size] = useElementSize<HTMLDivElement>();
-  // stable order: requests with deadlines first, then by name
+  const lateCount = (s: LatencySeries) => { const d = deadlineNs(s.service, s.msgId); return d === null ? 0 : s.points.filter((p) => p.latencyNs > d).length; };
+  // most late replies first, then the busiest messages
   const series = useMemo(() => [...model.latency.values()]
     .filter((s) => s.msgId !== '?')
-    .sort((a, b) => Number(deadlineNs(b.service, b.msgId) !== null) - Number(deadlineNs(a.service, a.msgId) !== null) || a.msgId.localeCompare(b.msgId)),
+    .sort((a, b) => lateCount(b) - lateCount(a) || b.points.length - a.points.length || a.msgId.localeCompare(b.msgId)),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [version, model.latency.size]);
 
@@ -28,10 +29,10 @@ export function LatencyCharts({ model, version, spanNs, deadlineNs, selectedSeq,
     <div className="latency-scroll" ref={ref}>
       {series.length === 0 ? (
         <EmptyState icon={<Activity size={18} />} title="No replies yet">
-          Latency appears here as soon as the first request is answered.
+          Times appear here as soon as the first request is answered.
         </EmptyState>
       ) : series.map((s) => (
-        <LatencyCard key={s.key} s={s} width={Math.max(240, size.width - 24)} spanNs={Math.max(spanNs, model.endNs)}
+        <LatencyCard key={s.key} s={s} width={Math.max(240, size.width)} spanNs={Math.max(spanNs, model.endNs)}
           deadline={deadlineNs(s.service, s.msgId)} selectedSeq={selectedSeq} onSelect={onSelect} version={version} />
       ))}
     </div>
@@ -48,11 +49,11 @@ function LatencyCard({ s, width, spanNs, deadline, selectedSeq, onSelect, versio
   s: LatencySeries; width: number; spanNs: number; deadline: number | null; selectedSeq: number | null;
   onSelect: (seq: number) => void; version: number;
 }) {
-  const H = 96;
-  const padL = 46;
+  const H = 168;
+  const padL = 58;
   const padR = 8;
-  const padT = 8;
-  const padB = 16;
+  const padT = 10;
+  const padB = 24;
   const plotW = width - padL - padR;
   const plotH = H - padT - padB;
   const [hover, setHover] = useState<{ i: number; px: number; py: number } | null>(null);
@@ -60,7 +61,7 @@ function LatencyCard({ s, width, spanNs, deadline, selectedSeq, onSelect, versio
   const stats = useMemo(() => {
     const lat = s.points.map((p) => p.latencyNs).sort((a, b) => a - b);
     const misses = deadline ? s.points.filter((p) => p.latencyNs > deadline).length : 0;
-    return { n: lat.length, p50: quantile(lat, 0.5), p99: quantile(lat, 0.99), max: lat[lat.length - 1] ?? 0, misses };
+    return { n: lat.length, p50: quantile(lat, 0.5), max: lat[lat.length - 1] ?? 0, misses };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, s.points.length, deadline]);
 
@@ -76,7 +77,7 @@ function LatencyCard({ s, width, spanNs, deadline, selectedSeq, onSelect, versio
       const px = x(p.t).toFixed(1);
       const py = y(p.latencyNs).toFixed(1);
       const over = (deadline !== null && p.latencyNs > deadline) || p.cited;
-      const seg = `M${px} ${py}m-1.6 -1.6h3.2v3.2h-3.2z`;
+      const seg = `M${px} ${py}m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0z`;
       if (over) bad += seg;
       else ok += seg;
     }
@@ -106,32 +107,29 @@ function LatencyCard({ s, width, spanNs, deadline, selectedSeq, onSelect, versio
   return (
     <div className="lat-card">
       <div className="lat-head">
-        <span className="id">{s.msgId}</span>
-        <span className="svc">{s.service}</span>
+        <h3>{s.msgId}</h3>
         <span className="lat-stats">
-          <span>n <b>{stats.n}</b></span>
-          <span>p50 <b>{fmtDuration(stats.p50)}</b></span>
-          <span>p99 <b>{fmtDuration(stats.p99)}</b></span>
-          <span>max <b className={deadline !== null && stats.max > deadline ? 'fail' : ''}>{fmtDuration(stats.max)}</b></span>
-          {deadline !== null && <span>miss <b className={stats.misses ? 'fail' : ''}>{stats.misses}</b></span>}
+          <span>Typical <b>{fmtDuration(stats.p50)}</b></span>
+          <span>Slowest <b className={deadline !== null && stats.max > deadline ? 'bad-text' : ''}>{fmtDuration(stats.max)}</b></span>
+          {deadline !== null && <span>Late <b className={stats.misses ? 'bad-text' : ''}>{stats.misses} of {stats.n}</b></span>}
         </span>
       </div>
       <svg width={width} height={H} role="img" style={{ display: 'block', cursor: hp ? 'pointer' : 'default' }}
         aria-label={`${s.msgId} reply latency: max ${fmtDuration(stats.max)}${deadline ? `, deadline ${fmtDuration(deadline)}, ${stats.misses} misses` : ''}`}
         onPointerMove={onMove} onPointerLeave={() => setHover(null)}
         onClick={() => hp && onSelect(hp.replySeq)}>
-        <rect x={padL} y={padT} width={plotW} height={plotH} fill="var(--bg-sunken)" rx={3} />
+        <rect x={padL} y={padT} width={plotW} height={plotH} fill="var(--bg-sunken)" rx={10} />
         {yt.ticks.map((t) => (
           <g key={t}>
             <line x1={padL} x2={padL + plotW} y1={y(t)} y2={y(t)} stroke="var(--grid-strong)" />
-            <text x={padL - 6} y={y(t) + 3.5} textAnchor="end" fill="var(--text-4)" fontSize={9.5} fontFamily="var(--mono)">{fmtDuration(t, 2)}</text>
+            <text x={padL - 8} y={y(t) + 4} textAnchor="end" fill="var(--text-3)" fontSize={11}>{fmtDuration(t, 2)}</text>
           </g>
         ))}
         {deadline !== null && (
           <g>
             <rect x={padL} y={padT} width={plotW} height={Math.max(0, y(deadline) - padT)} fill="var(--fail-weak)" opacity={0.55} />
-            <line x1={padL} x2={padL + plotW} y1={y(deadline)} y2={y(deadline)} stroke="var(--fail)" strokeDasharray="5 3" strokeWidth={1.2} />
-            <text x={padL + plotW - 4} y={y(deadline) - 4} textAnchor="end" fill="var(--fail)" fontSize={10} fontFamily="var(--mono)" fontWeight={600}>
+            <line x1={padL} x2={padL + plotW} y1={y(deadline)} y2={y(deadline)} stroke="var(--fail)" strokeDasharray="5 4" strokeWidth={1.5} />
+            <text x={padL + plotW - 8} y={y(deadline) - 6} textAnchor="end" fill="var(--text-2)" fontSize={11.5} fontWeight={600}>
               deadline {fmtDuration(deadline)}
             </text>
           </g>
@@ -143,15 +141,15 @@ function LatencyCard({ s, width, spanNs, deadline, selectedSeq, onSelect, versio
           <g pointerEvents="none">
             <circle cx={hover.px} cy={hover.py} r={4.5} fill="none" stroke="var(--accent-strong)" strokeWidth={1.5} />
             <g transform={`translate(${Math.min(hover.px + 8, width - 150)}, ${Math.max(padT, hover.py - 30)})`}>
-              <rect width={140} height={24} rx={4} fill="var(--surface-3)" stroke="var(--border-strong)" />
-              <text x={8} y={16} fill="var(--text)" fontSize={10.5} fontFamily="var(--mono)">
-                #{hp.replySeq} · {fmtDuration(hp.latencyNs)}
+              <rect width={140} height={26} rx={13} fill="var(--surface-3)" stroke="var(--border-strong)" />
+              <text x={70} y={17} textAnchor="middle" fill="var(--text)" fontSize={11.5}>
+                {fmtDuration(hp.latencyNs)}
               </text>
             </g>
           </g>
         )}
-        <text x={padL} y={H - 3} fill="var(--text-4)" fontSize={9.5} fontFamily="var(--mono)">0</text>
-        <text x={padL + plotW} y={H - 3} textAnchor="end" fill="var(--text-4)" fontSize={9.5} fontFamily="var(--mono)">{fmtDuration(spanNs, 2)}</text>
+        <text x={padL} y={H - 6} fill="var(--text-3)" fontSize={11}>start</text>
+        <text x={padL + plotW} y={H - 6} textAnchor="end" fill="var(--text-3)" fontSize={11}>{fmtDuration(spanNs, 2)}</text>
       </svg>
     </div>
   );

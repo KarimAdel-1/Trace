@@ -2,7 +2,7 @@
  * labelled by the message that triggers them, self-loops drawn above the node. */
 import type { ContractProtocol } from '../types';
 
-const NODE_W = 112;
+const NODE_W = 128;
 const NODE_H = 40;
 const COL_GAP = 210;
 const ROW_GAP = 92;
@@ -118,16 +118,16 @@ export function StateMachine({ protocol, messages }: { protocol: ContractProtoco
                   fill={initial ? 'var(--accent-weak)' : 'var(--surface)'}
                   stroke={dead ? 'var(--warn)' : initial ? 'var(--accent)' : 'var(--border-strong)'} strokeWidth={1.5}
                   strokeDasharray={dead ? '4 3' : undefined} />
-                <text x={p.x + NODE_W / 2} y={p.y + NODE_H / 2 + 4} textAnchor="middle" fill="var(--text)" fontFamily="var(--mono)" fontSize={12.5} fontWeight={600}>{s}</text>
+                <text x={p.x + NODE_W / 2} y={p.y + NODE_H / 2 + 4} textAnchor="middle" fill="var(--text)" fontSize={13.5} fontWeight={600}>{s}</text>
               </g>
             );
           })}
         </svg>
       </div>
       <div className="row wrap" style={{ gap: 6 }}>
-        <span className="muted" style={{ fontSize: 12 }}>Messages not listed in a transition are protocol violations in every state.</span>
-        {unused.map((m) => <span key={m} className="chip chip-bad">{m} · never legal</span>)}
-        {unreachable.map((s) => <span key={s} className="badge badge-warn">{s} unreachable</span>)}
+        <span className="muted">A message that no arrow names is reported as out of order.</span>
+        {unused.map((m) => <span key={m} className="chip chip-bad">{m} is never allowed</span>)}
+        {unreachable.map((s) => <span key={s} className="badge badge-warn">{s} is never reached</span>)}
       </div>
     </div>
   );
@@ -137,8 +137,8 @@ function EdgeLabel({ x, y, text }: { x: number; y: number; text: string }) {
   const w = text.length * 7 + 14;
   return (
     <g>
-      <rect x={x - w / 2} y={y - 12} width={w} height={18} rx={4} fill="var(--surface-3)" stroke="var(--border)" />
-      <text x={x} y={y + 1} textAnchor="middle" fill="var(--accent)" fontFamily="var(--mono)" fontSize={11} fontWeight={600}>{text}</text>
+      <rect x={x - w / 2} y={y - 12} width={w} height={18} rx={9} fill="var(--surface-3)" stroke="var(--border)" />
+      <text x={x} y={y + 1} textAnchor="middle" fill="var(--accent)" fontSize={12} fontWeight={600}>{text}</text>
     </g>
   );
 }

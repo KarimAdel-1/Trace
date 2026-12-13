@@ -1,7 +1,7 @@
 /* The priority map of a tune: for every tested priority, the slowest reply of each message as a
  * share of its deadline, with the range that met every contract shaded. One axis: 100% is the
  * deadline for every message, whatever its deadline is in microseconds. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Tune, TunePoint, TunePointStatus } from '../types';
 import { fmtUs } from '../lib/format';
 import { useElementSize } from '../lib/hooks';
@@ -66,7 +66,7 @@ const PLOT_H = 270;
 export function TuneMap({ tune, onOpen }: { tune: Tune; onOpen: (p: TunePoint) => void }) {
   const [ref, size] = useElementSize<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
-  const width = Math.max(420, size.width);
+  const width = Math.max(460, size.width);
   const plotW = width - PAD.l - PAD.r;
   const lo = Math.min(tune.lo, ...tune.points.map((p) => p.value));
   const hi = Math.max(tune.hi, ...tune.points.map((p) => p.value));
@@ -91,7 +91,7 @@ export function TuneMap({ tune, onOpen }: { tune: Tune; onOpen: (p: TunePoint) =
   ].filter((m) => m.v >= lo && m.v <= hi).sort((a, b) => a.v - b.v);
   const rowEnd: number[] = [];
   const placed = markers.map((m) => {
-    const w = m.text.length * 6.6 + 10;
+    const w = m.text.length * 6.9 + 10;
     const cx = Math.min(Math.max(x(m.v), PAD.l + w / 2 - 20), width - w / 2);
     let row = rowEnd.findIndex((e) => e < cx - w / 2);
     if (row < 0) row = rowEnd.length;
@@ -127,6 +127,12 @@ export function TuneMap({ tune, onOpen }: { tune: Tune; onOpen: (p: TunePoint) =
       (a, q) => (!a || q.w!.pct > a.w.pct ? { p: q.p, w: q.w! } : a), null);
     return { m, top };
   });
+
+  // Narrow screens show part of the map: start at the part that answers the question.
+  const middle = band ? (bx0 + bx1) / 2 : 0;
+  useEffect(() => {
+    if (ref.current && middle) ref.current.scrollLeft = middle - ref.current.clientWidth * 0.6;
+  }, [middle, size.width, ref]);
 
   const describe = `Slowest reply as a share of its deadline against the priority of ${tune.component}. `
     + (band ? `Every contract was met from ${band.lo} to ${band.hi}.` : 'No priority met every contract.');

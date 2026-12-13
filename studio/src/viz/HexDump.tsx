@@ -15,7 +15,7 @@ export function HexDump({ bytes, fields, hot, onHover, declaredSize }: {
   onHover: (name: string | null) => void;
   declaredSize?: number;
 }) {
-  if (!bytes.length) return <div className="muted mono" style={{ fontSize: 12 }}>No payload captured.</div>;
+  if (!bytes.length) return <div className="muted">No content was recorded.</div>;
   const owner: (HexField | null)[] = new Array(bytes.length).fill(null);
   const colour = new Map<string, number>();
   fields.forEach((f, i) => {
@@ -43,7 +43,7 @@ export function HexDump({ bytes, fields, hot, onHover, declaredSize }: {
               } else if (hdr) cls.push('hdr');
               return (
                 <span key={i} className={cls.join(' ')} onMouseEnter={() => onHover(f ? f.name : hdr ? '__type' : null)}
-                  title={f ? `${f.name} @${f.offset} (${f.size} B)` : hdr ? 'u16 message type header' : `byte ${idx}`}>
+                  data-tip={f ? f.name : hdr ? 'Message type' : `Byte ${idx}`}>
                   {b.toString(16).padStart(2, '0')}
                 </span>
               );
@@ -53,8 +53,8 @@ export function HexDump({ bytes, fields, hot, onHover, declaredSize }: {
         </div>
       ))}
       {declaredSize !== undefined && declaredSize > bytes.length && (
-        <div className="dim" style={{ fontSize: 11, marginTop: 4 }}>
-          showing {bytes.length} of {declaredSize} bytes (events carry at most 256 bytes)
+        <div className="muted">
+          The first {bytes.length} of {declaredSize} bytes
         </div>
       )}
     </div>

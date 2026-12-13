@@ -167,7 +167,7 @@ emulator jitter, not a priority effect.
   (`arm_ai_contract` above). The automated tests use a fake client.
 - **Not yet done:** any run on a Raspberry Pi 5 (aarch64le is build-only), and opening a `.kev` in the
   System Profiler GUI. Limitations are listed in [`target/README.md`](../target/README.md).
-- **Simulated output is labelled.** Events carry `"simulated": true`; Studio shows a banner;
+- **Simulated output is labelled.** Events carry `"simulated": true`; Studio shows a badge;
   reports carry a SIMULATED watermark. The simulator's "trace" is a placeholder, not a `.kev`.
   Studio's `?mock=1` mode (UI review without a server) shows canned data and canned AI text, and
   is labelled as such.

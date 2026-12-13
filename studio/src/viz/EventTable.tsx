@@ -5,10 +5,10 @@ import { Search } from 'lucide-react';
 import type { EventKind, StreamEvent } from '../types';
 import type { RunModel } from '../lib/runModel';
 import { fmtDuration, fmtNumber, fmtRunTime, fmtValue } from '../lib/format';
-import { KindTag } from '../components/ui';
+import { KindTag, kindLabel } from '../components/ui';
 
-const ROW_H = 26;
-const HEAD_H = 28;
+const ROW_H = 40;
+const HEAD_H = 38;
 
 type KindFilter = 'msg' | 'reply' | 'pulse' | 'violation' | 'fault' | 'mark' | 'other';
 const KIND_FILTERS: KindFilter[] = ['msg', 'reply', 'pulse', 'violation', 'fault', 'mark', 'other'];
@@ -43,20 +43,20 @@ export function eventName(ev: StreamEvent): string {
 export function eventDetail(ev: StreamEvent, model: RunModel): string {
   switch (ev.kind) {
     case 'msg': {
-      const d = Object.entries(ev.decoded ?? {}).slice(0, 4).map(([k, v]) => `${k}=${fmtValue(v)}`).join(' ');
-      return `${ev.src?.comp ?? '?'}→${model.exchangeByCorr.get(ev.corr)?.dstLane ?? '?'} p${ev.src?.prio ?? '?'} ${d}`;
+      const d = Object.entries(ev.decoded ?? {}).slice(0, 4).map(([k, v]) => `${k} ${fmtValue(v)}`).join(', ');
+      return `${ev.src?.comp ?? '?'} to ${model.exchangeByCorr.get(ev.corr)?.dstLane ?? '?'}, priority ${ev.src?.prio ?? '?'}${d ? `, ${d}` : ''}`;
     }
-    case 'reply': return `status=${ev.status} ${Object.entries(ev.decoded ?? {}).map(([k, v]) => `${k}=${fmtValue(v)}`).join(' ')}`;
-    case 'pulse': return `code=${ev.code} value=${ev.value}${ev.interval_ns !== undefined ? ` Δ${fmtDuration(ev.interval_ns)}` : ''}`;
-    case 'violation': return `${ev.rule}: ${ev.message}`;
-    case 'fault': return `${ev.fault_kind} value=${fmtValue(ev.value)}`;
+    case 'reply': return [`status ${ev.status}`, ...Object.entries(ev.decoded ?? {}).map(([k, v]) => `${k} ${fmtValue(v)}`)].join(', ');
+    case 'pulse': return `code ${ev.code}, value ${ev.value}${ev.interval_ns !== undefined ? `, ${fmtDuration(ev.interval_ns)} after the last` : ''}`;
+    case 'violation': return ev.message;
+    case 'fault': return `${ev.fault_kind}, value ${fmtValue(ev.value)}`;
     case 'mark': return ev.label;
-    case 'component': return `pid ${ev.pid}${ev.priority !== undefined ? ` prio ${ev.priority}` : ''}${ev.exit_status !== undefined ? ` exit ${ev.exit_status}` : ''}`;
+    case 'component': return `process ${ev.pid}${ev.priority !== undefined ? `, priority ${ev.priority}` : ''}${ev.exit_status !== undefined ? `, exit ${ev.exit_status}` : ''}`;
     case 'trace': return `${ev.path}${ev.nbytes !== undefined ? ` (${fmtNumber(ev.nbytes)} B)` : ''}`;
     case 'log': return ev.text;
     case 'run_start': return `contracts ${(ev.contracts ?? []).join(', ')} on ${ev.target?.hostname ?? ev.target?.os ?? '?'}`;
-    case 'run_end': return `msgs ${ev.stats?.msgs ?? 0} · replies ${ev.stats?.replies ?? 0} · violations ${ev.stats?.violations ?? 0}`;
-    case 'stub_reply': return `stub served by agent · ${ev.payload_hex?.slice(0, 24)}`;
+    case 'run_end': return `${ev.stats?.msgs ?? 0} messages, ${ev.stats?.replies ?? 0} replies, ${ev.stats?.violations ?? 0} problems`;
+    case 'stub_reply': return 'answered by the agent in place of the real service';
   }
 }
 
@@ -94,7 +94,7 @@ export const EventTable = forwardRef<EventTableHandle, Props>(function EventTabl
       if (kinds.size && !kinds.has(kindBucket(ev.kind))) return false;
       if (service && eventService(ev) !== service) return false;
       if (q) {
-        const hay = `${ev.seq} ${ev.kind} ${eventName(ev)} ${eventService(ev)} ${eventDetail(ev, model)}`.toLowerCase();
+        const hay = `${ev.seq} ${ev.kind} ${kindLabel(ev.kind)} ${ev.kind === 'violation' ? ev.rule : ''} ${eventName(ev)} ${eventService(ev)} ${eventDetail(ev, model)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -164,8 +164,8 @@ export const EventTable = forwardRef<EventTableHandle, Props>(function EventTabl
     <>
       <div className="events-filters" role="toolbar" aria-label="Event filters">
         <div className="input-icon">
-          <Search size={13} />
-          <input ref={searchRef} className="input" placeholder="Filter  ( / )" value={query} onChange={(e) => setQuery(e.target.value)}
+          <Search size={16} />
+          <input ref={searchRef} className="input" placeholder="Search events" value={query} onChange={(e) => setQuery(e.target.value)}
             aria-label="Filter events by text" onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); (e.target as HTMLInputElement).blur(); } }} />
         </div>
         <select className="select" value={service} onChange={(e) => setService(e.target.value)} aria-label="Filter by service">
@@ -173,12 +173,12 @@ export const EventTable = forwardRef<EventTableHandle, Props>(function EventTabl
           {services.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
         {KIND_FILTERS.map((k) => (
-          <button key={k} className="chip" aria-pressed={kinds.has(k)} onClick={() => toggleKind(k)}>
-            {k}{k === 'violation' && model.violations.length ? ` ${model.violations.length}` : ''}
+          <button key={k} className="chip chip-btn" aria-pressed={kinds.has(k)} onClick={() => toggleKind(k)}>
+            {kindLabel(k)}{k === 'violation' && model.violations.length ? ` ${model.violations.length}` : ''}
           </button>
         ))}
         <span className="grow" />
-        <span className="muted mono" style={{ fontSize: 11 }}>{fmtNumber(rows.length)} / {fmtNumber(model.events.length)}</span>
+        {rows.length !== model.events.length && <span className="muted">{fmtNumber(rows.length)} of {fmtNumber(model.events.length)}</span>}
       </div>
       <div
         className="vt" ref={scrollRef} tabIndex={0} role="grid" aria-label="Evidence events" aria-rowcount={rows.length}
@@ -196,13 +196,12 @@ export const EventTable = forwardRef<EventTableHandle, Props>(function EventTabl
         }}
       >
         <div className="vt-head" role="row">
-          <div style={{ textAlign: 'right' }}>seq</div>
-          <div style={{ textAlign: 'right' }}>t (ms)</div>
-          <div>kind</div>
-          <div>service</div>
-          <div>id</div>
-          <div style={{ textAlign: 'right' }}>latency</div>
-          <div>detail</div>
+          <div className="r-seq">No.</div>
+          <div className="r-t">Time, ms</div>
+          <div>Kind</div>
+          <div>Name</div>
+          <div className="r-lat">Reply time</div>
+          <div className="r-det">What it says</div>
         </div>
         {rows.length === 0 ? (
           <div className="empty" style={{ padding: 28 }}>
@@ -228,12 +227,11 @@ export const EventTable = forwardRef<EventTableHandle, Props>(function EventTabl
                   <div className="r-seq">{ev.seq}</div>
                   <div className="r-t tnum">{fmtRunTime(ev.t_ns)}</div>
                   <div><KindTag kind={ev.kind} /></div>
-                  <div title={eventService(ev)}>{eventService(ev)}</div>
-                  <div style={{ color: 'var(--text)', fontWeight: 600 }}>
-                    {eventName(ev)}{cited && <span title="Cited as evidence by a violation" style={{ color: 'var(--fail)', marginLeft: 6 }}>●</span>}
+                  <div className="r-name">
+                    {eventName(ev)}{cited && <span className="cited" data-tip="Proof of a problem" />}
                   </div>
-                  <div style={{ textAlign: 'right' }} className={over ? 'lat-over' : ''}>{latency}</div>
-                  <div title={eventDetail(ev, model)} style={{ color: ev.kind === 'violation' ? 'var(--text)' : undefined }}>{eventDetail(ev, model)}</div>
+                  <div className={`r-lat${over ? ' bad-text' : ''}`}>{latency}</div>
+                  <div className="r-det">{eventDetail(ev, model)}</div>
                 </div>
               );
             })}

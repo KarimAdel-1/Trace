@@ -282,6 +282,24 @@ def test_stream_follows_a_live_run_with_heartbeats(server, monkeypatch):
     assert [m["seq"] for m in msgs] == list(range(1, len(msgs) + 1))
 
 
+def test_run_is_over_when_its_stream_ends(server, monkeypatch):
+    """The target is released a moment after the verdict is stored; the end event waits for that."""
+    from trace_qnx.sim import SimulatorServer
+    stop = SimulatorServer.stop
+
+    def slow_stop(self) -> None:
+        time.sleep(0.6)
+        stop(self)
+
+    monkeypatch.setattr(SimulatorServer, "stop", slow_stop)
+    run_id = start_run(server, "protocol_skip_init")
+    _, frames = sse(server, f"/api/runs/{run_id}/stream")
+    assert frames[-1][0] == "end" and frames[-1][2]["verdict"]["passed"] is False
+    run = call(server, "GET", f"/api/runs/{run_id}").json["run"]
+    assert run["active"] is False and run["verdict_state"] == "failed"
+    assert call(server, "POST", f"/api/runs/{run_id}/regression", {"name": "at_once"}).status == 201
+
+
 def test_failed_run_is_recorded_and_streams_to_its_end(server):
     run_id = start_run(server, "nominal", target="127.0.0.1:1")     # nothing listens there
     head, frames = sse(server, f"/api/runs/{run_id}/stream")

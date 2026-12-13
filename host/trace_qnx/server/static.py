@@ -40,7 +40,7 @@ NOT_BUILT_PAGE = """<!DOCTYPE html>
  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1419;color:#d7dde4;
       font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
  main{max-width:620px;padding:32px 36px;border:1px solid #26313d;border-radius:12px;background:#151c24}
- h1{margin:0 0 8px;font-size:20px;color:#fff} code,pre{font-family:ui-monospace,Consolas,monospace}
+ h1{margin:0 0 8px;font-size:20px;color:#fff} code,pre{font-family:inherit}
  pre{background:#0b1015;border:1px solid #26313d;border-radius:8px;padding:12px 14px;overflow:auto}
  a{color:#7cc4ff} .muted{color:#8a96a3}
 </style></head><body><main>

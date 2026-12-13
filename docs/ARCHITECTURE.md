@@ -82,7 +82,7 @@ the `.kev`), it does not replace it.
 
 The **simulator** (`trace sim`) speaks the exact agent protocol so the host and Studio can be
 developed and demonstrated without a target. Anything produced by the simulator is labelled
-`SIMULATED` everywhere (event field `"simulated": true`, Studio banner, report watermark).
+`SIMULATED` everywhere (event field `"simulated": true`, Studio badge, report watermark).
 
 ## 4. Repository layout and ownership
 

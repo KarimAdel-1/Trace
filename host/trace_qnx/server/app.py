@@ -366,14 +366,15 @@ class TraceRequestHandler(BaseHTTPRequestHandler):
                 last_write = time.monotonic()
             time.sleep(SSE_POLL_S)
 
-        # The runner stores run_end, then fetches the trace and stores the verdict: wait briefly
-        # for it so the end event can carry the final verdict.
+        # The runner stores run_end, fetches the trace, stores the verdict and lets go of the
+        # target. Wait briefly for all of it: the end event carries the final verdict, and what
+        # the client asks for next (the run, a regression, another run) finds the run finished.
         deadline = time.monotonic() + SSE_VERDICT_WAIT_S
         run = store.get_run(run_id)
-        while (run is not None and run.get("verdict") is None and runs.is_active(run_id)
+        while (run is not None and runs.is_active(run_id)
                and time.monotonic() < deadline and not self.server.shutting_down.is_set()):
             time.sleep(SSE_POLL_S)
-            run = store.get_run(run_id)
+        run = store.get_run(run_id)
         end = {"run_id": run_id, "verdict": (run or {}).get("verdict"), "last_seq": last_seq}
         write(f"event: end\ndata: {json.dumps(end, ensure_ascii=False, separators=(',', ':'))}\n\n")
         return None

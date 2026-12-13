@@ -17,7 +17,7 @@ cd examples/brake-by-wire
 trace run priority_inversion --target sim              # exit 1: timing.reply_within + prio.min, with evidence seqs
 trace run priority_fixed --target sim                  # exit 0: same load, fusion at priority 32
 TRACE_SIM_SPEED=10 trace tune priority_inversion --target sim   # 50 s: safe range 31 to 34
-trace serve --open                                     # Studio; SIMULATED banner on every simulated run
+trace serve --open                                     # Studio; Simulated badge on every simulated run
 ```
 
 In PowerShell, set the speed first: `$env:TRACE_SIM_SPEED = "10"`.
@@ -40,7 +40,7 @@ Use `python -m trace_qnx` if `trace` is not on `PATH`. `TRACE_SIM_SPEED=10` runs
 ## Minute 2–3: run the tests
 
 ```sh
-cd host && python -m pytest -q                        # 438 passed
+cd host && python -m pytest -q                        # 439 passed
 sh target/engine/host_test.sh                         # needs zig: strict -Werror, UBSan, kct-check
 sh .github/scripts/target_checks.sh                   # needs zig: QNX sources vs stubs (-Werror) + agent tests
 ```
@@ -116,7 +116,7 @@ and violations as `USREVENT` strings on the kernel timeline.
 | Host/target split with a small, frozen boundary | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) section 3; [`trc_engine.h`](../target/engine/include/trc_engine.h) | Same engine sources compiled into the agent ([`target/common.mk`](../target/common.mk)) and the host tests |
 | Precise diagnostics with line numbers | [`host/trace_qnx/contracts/compiler.py`](../host/trace_qnx/contracts/compiler.py) `compile_yaml` (YAML is composed, not `safe_load`ed, to keep line numbers) | `test_contracts.py::test_errors_are_reported_on_the_right_line`, `test_every_problem_is_reported_in_one_pass`, `test_duplicate_yaml_keys_are_errors` |
 | Live timeline, inspector, raw bytes | [`studio/src/viz/Timeline.tsx`](../studio/src/viz/Timeline.tsx), [`Inspector.tsx`](../studio/src/viz/Inspector.tsx), [`ByteLayout.tsx`](../studio/src/viz/ByteLayout.tsx), [`HexDump.tsx`](../studio/src/viz/HexDump.tsx), virtualised [`EventTable.tsx`](../studio/src/viz/EventTable.tsx) | `trace serve --open`, run `priority_inversion`, click a violation. UI without a server: `?mock=1` (canned data, labelled) |
-| Simulated output can never pass as real | `"simulated": true` on every simulator event; Studio banner ([`studio/src/App.tsx`](../studio/src/App.tsx)); report watermark ([`host/trace_qnx/report/html.py`](../host/trace_qnx/report/html.py)) | `test_regress_report.py::test_report_marks_simulated_runs` |
+| Simulated output can never pass as real | `"simulated": true` on every simulator event; Studio badge ([`studio/src/App.tsx`](../studio/src/App.tsx)); report watermark ([`host/trace_qnx/report/html.py`](../host/trace_qnx/report/html.py)) | `test_regress_report.py::test_report_marks_simulated_runs` |
 | The cause is drawn, not just stated | [`studio/src/viz/WhyPanel.tsx`](../studio/src/viz/WhyPanel.tsx): CPU lanes around the late request. [`TuneMap.tsx`](../studio/src/viz/TuneMap.tsx): reply time against priority, with the safe range | Screenshots in the [README](../README.md) |
 | Standalone, shareable evidence report | `render_html` in `report/html.py` | `test_report_structure_and_evidence_links`, `test_report_escapes_untrusted_text`, `test_verdict_store.py::test_report_is_standalone_html` |
 | Anyone can inspect real QNX runs in one command | [`host/trace_qnx/demo.py`](../host/trace_qnx/demo.py): events, verdicts, kernel-trace answers, 2.6 MB | `test_demo.py`: every recorded run came from QNX, none is simulated |

@@ -1,116 +1,129 @@
-/* Run history: every stored run with verdict, target, violations and duration. Filterable by
- * scenario/run id text and by verdict; rows open the run detail view. */
+/* All runs, as a board (broken, passed, in progress) or as a table. */
 import { useMemo, useState } from 'react';
-import { History, Play, RefreshCw, Search } from 'lucide-react';
+import { CircleAlert, Flag, History, Timer } from 'lucide-react';
+import { useExperiments, type Experiment } from '../lib/experiments';
 import { useApi, useInterval } from '../lib/hooks';
-import { fmtDateTime, fmtDuration, fmtRelative, plural } from '../lib/format';
+import { fmtDateTime, fmtDuration, fmtNumber, fmtRelative, plural } from '../lib/format';
 import { href, navigate } from '../lib/router';
-import { EmptyState, ErrorState, LoadingRows, SimBadge, VerdictPill } from '../components/ui';
+import { GLOSSARY, ORIGIN, runTitle } from '../lib/words';
+import { EmptyState, ErrorState, LoadingRows, PillTabs, SimBadge, VerdictPill } from '../components/ui';
+import { Avatars, Column, Fact, HeadCard, PageTitle, PlusLink, Tag } from '../components/kit';
 import { isRunActive, isRunInterrupted, type RunSummary } from '../types';
+import { RunsTree } from './RunsTree';
 
-type VerdictFilter = 'all' | 'pass' | 'fail' | 'running';
-
-function matchesVerdict(r: RunSummary, f: VerdictFilter): boolean {
-  switch (f) {
-    case 'all': return true;
-    case 'pass': return r.passed === true;
-    case 'fail': return r.passed === false;
-    case 'running': return isRunActive(r);
-  }
-}
+type Source = 'all' | 'own' | 'fix' | 'tune';
+const sourceOf = (r: RunSummary): Source => runTitle(r.scenario).origin ?? 'own';
+const took = (r: RunSummary) => (r.started_at && r.finished_at ? fmtDuration((r.finished_at - r.started_at) * 1e6, 2) : '—');
 
 export function RunsPage() {
   const runs = useApi((api) => api.runs(), []);
-  const [query, setQuery] = useState('');
-  const [verdict, setVerdict] = useState<VerdictFilter>('all');
-  const anyRunning = (runs.data ?? []).some(isRunActive);
-  useInterval(runs.reload, anyRunning ? 2000 : 10000);
-
-  const list = runs.data ?? [];
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return list.filter((r) => matchesVerdict(r, verdict)
-      && (!q || r.scenario.toLowerCase().includes(q) || r.run_id.toLowerCase().includes(q) || r.target.toLowerCase().includes(q)));
-  }, [list, query, verdict]);
-
-  const counts = {
-    all: list.length,
-    pass: list.filter((r) => r.passed === true).length,
-    fail: list.filter((r) => r.passed === false).length,
-    running: list.filter(isRunActive).length,
-  };
+  const [source, setSource] = useState<Source>('all');
+  const [view, setView] = useState<'board' | 'table'>('board');
+  const all = runs.data ?? [];
+  const { of } = useExperiments();
+  useInterval(runs.reload, all.some(isRunActive) ? 2000 : 10000);
+  const list = useMemo(() => all.filter((r) => source === 'all' || sourceOf(r) === source), [all, source]);
+  const has = (s: Source) => all.some((r) => sourceOf(r) === s);
+  const rest = list.filter((r) => r.passed === null);
+  const times = list.map((r) => r.started_at).filter((t): t is number => t !== null);
+  const day = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const from = times.length ? day(Math.min(...times)) : '';
+  const to = times.length ? day(Math.max(...times)) : '';
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Run history</h1>
-          <p className="page-sub">Every run is stored with all of its evidence events. Open one to inspect, report or turn it into a regression.</p>
-        </div>
-        <div className="actions">
-          <button className="btn btn-ghost" onClick={runs.reload} aria-label="Refresh run list">
-            {runs.status === 'loading' && runs.data ? <span className="spinner" /> : <RefreshCw size={14} />} Refresh
-          </button>
-          <a className="btn btn-primary" href="#/run"><Play size={14} /> New run</a>
-        </div>
-      </div>
-
-      <section className="panel" aria-label="Runs">
-        <div className="panel-head">
-          <div className="input-icon" style={{ width: 280 }}>
-            <Search size={13} />
-            <input className="input" placeholder="Filter by scenario, run id or target" value={query}
-              onChange={(e) => setQuery(e.target.value)} aria-label="Filter runs" />
-          </div>
-          <div className="seg" role="tablist" aria-label="Verdict filter">
-            {(['all', 'pass', 'fail', 'running'] as VerdictFilter[]).map((f) => (
-              <button key={f} role="tab" aria-selected={verdict === f} onClick={() => setVerdict(f)}>
-                {f === 'all' ? 'All' : f === 'pass' ? 'Passed' : f === 'fail' ? 'Failed' : 'Running'}
-                <span className="dim mono">{counts[f]}</span>
-              </button>
-            ))}
-          </div>
-          <span className="spacer" />
-          <span className="meta">{plural(filtered.length, 'run')}</span>
-        </div>
-        {runs.status === 'error' && !runs.data ? <ErrorState message={runs.error!} onRetry={runs.reload} />
-          : !runs.data ? <LoadingRows rows={8} />
-          : list.length === 0 ? (
-            <EmptyState icon={<History size={18} />} title="No runs recorded yet"
-              action={<a className="btn btn-primary btn-sm" href="#/run"><Play size={13} /> Start a run</a>}>
-              Runs started from the Studio or with <code>trace run</code> appear here.
-            </EmptyState>
-          ) : filtered.length === 0 ? (
-            <EmptyState icon={<Search size={18} />} title="No runs match the filter" />
-          ) : (
-            <div style={{ overflow: 'auto' }}>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Verdict</th><th>Scenario</th><th className="col-runid">Run id</th><th>Target</th>
-                    <th className="num">Violations</th><th className="num">Duration</th><th className="num">Started</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((r) => (
-                    <tr key={r.run_id} className="clickable" onClick={() => navigate({ name: 'runDetail', runId: r.run_id })}>
-                      <td><VerdictPill passed={r.passed} running={isRunActive(r)} interrupted={isRunInterrupted(r)} /></td>
-                      <td>
-                        <a className="mono strong" style={{ color: 'var(--text)' }} href={href({ name: 'runDetail', runId: r.run_id })}
-                          onClick={(e) => e.stopPropagation()}>{r.scenario}</a>
-                      </td>
-                      <td className="mono muted col-runid">{r.run_id}</td>
-                      <td>{r.simulated ? <SimBadge /> : <span className="mono">{r.target}</span>}</td>
-                      <td className="num" style={{ color: r.violations ? 'var(--fail)' : 'var(--text-3)' }}>{r.violations}</td>
-                      <td className="num muted">{r.started_at && r.finished_at ? fmtDuration((r.finished_at - r.started_at) * 1e6, 3) : '—'}</td>
-                      <td className="num muted" title={fmtDateTime(r.started_at)}>{fmtRelative(r.started_at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      <RunsTree />
+      <PageTitle title="Runs" value={source} onNav={(k) => setSource(k as Source)} nav={[
+        { key: 'all', label: 'All runs' },
+        ...(has('own') ? [{ key: 'own', label: 'Scenarios', tip: 'Runs you started yourself' }] : []),
+        ...(has('fix') ? [{ key: 'fix', label: 'Fix with AI', tip: 'Runs that tested an idea of the AI' }] : []),
+        ...(has('tune') ? [{ key: 'tune', label: 'Tune', tip: 'Runs that searched for a good priority' }] : []),
+      ]} />
+      <HeadCard title="What happened in each test" actions={<a className="btn btn-primary" href="#/run">New run</a>}
+        facts={<>
+          <Fact icon={<Timer size={17} />}>{plural(list.length, 'run')}</Fact>
+          {from && <Fact icon={<Flag size={15} className="flag" fill="currentColor" />}>{from === to ? from : `${from} – ${to}`}</Fact>}
+        </>}>
+        A run starts your programs and checks every message between them against the contracts. Open one to see what broke and why.
+      </HeadCard>
+      <PillTabs label="View" value={view} onChange={setView} tabs={[{ key: 'board', label: 'Board' }, { key: 'table', label: 'Table view' }]} />
+      {runs.status === 'error' && !runs.data ? <section className="card"><ErrorState message={runs.error!} onRetry={runs.reload} /></section>
+        : !runs.data ? <section className="card"><LoadingRows rows={8} /></section>
+          : !list.length ? (
+            <section className="card">
+              <EmptyState icon={<History size={18} />} title="No runs yet" action={<a className="btn btn-primary" href="#/run">Start the first run</a>}>
+                Runs you start here, or from the command line, appear on this page.
+              </EmptyState>
+            </section>
+          ) : view === 'board' ? (
+            <div className="board">
+              <RunColumn title="Broke a contract" of={of} runs={list.filter((r) => r.passed === false)} />
+              <RunColumn title="Passed" of={of} runs={list.filter((r) => r.passed === true)} />
+              {rest.length > 0 && <RunColumn title="No result" of={of} runs={rest} />}
             </div>
-          )}
-      </section>
+          ) : <RunTable runs={list} of={of} />}
     </div>
+  );
+}
+
+type Of = (runId: string) => Experiment | undefined;
+
+function RunColumn({ title, runs, of }: { title: string; runs: RunSummary[]; of: Of }) {
+  const [max, setMax] = useState(12);
+  return (
+    <Column title={title} count={runs.length} action={<PlusLink href="#/run" label="New run" />}>
+      <div className="column-grid">{runs.slice(0, max).map((r) => <RunCard key={r.run_id} r={r} from={of(r.run_id)} />)}</div>
+      {runs.length > max && <button className="more-btn" onClick={() => setMax((m) => m + 24)}>Show {Math.min(24, runs.length - max)} more</button>}
+      {!runs.length && <p className="column-empty">None</p>}
+    </Column>
+  );
+}
+
+function RunCard({ r, from }: { r: RunSummary; from?: Experiment }) {
+  const { title, origin } = runTitle(r.scenario);
+  const parts = origin ? [...title.matchAll(/([^\s,]+) at \d+/g)].map((m) => m[1]) : [];
+  return (
+    <a className="card run-tile" href={href({ name: 'runDetail', runId: r.run_id })}>
+      <div className="rt-tags">
+        <Tag tone={origin === 'tune' ? 'amber' : origin === 'fix' ? 'blue' : 'grey'}>{origin ? ORIGIN[origin] : 'Scenario'}</Tag>
+        {r.simulated && <SimBadge />}
+        {r.passed === null && <VerdictPill passed={null} running={isRunActive(r)} interrupted={isRunInterrupted(r)} />}
+      </div>
+      <h4>{title}</h4>
+      {from && <p>{from.scenario}</p>}
+      <footer>
+        {parts.length > 0 && <Avatars names={parts} />}
+        <span data-tip={fmtDateTime(r.started_at)}>{fmtRelative(r.started_at)}</span>
+        <span className="rt-facts">
+          {r.violations > 0 && <span data-tip={`${plural(r.violations, 'problem')}. ${GLOSSARY.violation}`}><CircleAlert size={14} /> {fmtNumber(r.violations)}</span>}
+          <span data-tip="How long the run took"><Timer size={14} /> {took(r)}</span>
+        </span>
+      </footer>
+    </a>
+  );
+}
+
+function RunTable({ runs, of }: { runs: RunSummary[]; of: Of }) {
+  return (
+    <section className="card table-card">
+      <table className="table">
+        <thead><tr><th>Result</th><th>Run</th><th className="col-opt">Made by</th><th className="num">Problems</th><th className="num col-opt">Took</th><th className="num">Started</th></tr></thead>
+        <tbody>
+          {runs.map((r) => {
+            const { title, origin } = runTitle(r.scenario);
+            return (
+              <tr key={r.run_id} className="clickable" onClick={() => navigate({ name: 'runDetail', runId: r.run_id })}>
+                <td><VerdictPill passed={r.passed} running={isRunActive(r)} interrupted={isRunInterrupted(r)} /></td>
+                <td><a className="plain strong" href={href({ name: 'runDetail', runId: r.run_id })} data-tip={r.run_id} onClick={(e) => e.stopPropagation()}>{title}</a> {r.simulated && <SimBadge />}</td>
+                <td className="col-opt muted">{origin ? ORIGIN[origin] : 'You'}{of(r.run_id) ? `, ${of(r.run_id)!.scenario}` : ''}</td>
+                <td className={`num${r.violations ? ' bad-text' : ' muted'}`}>{fmtNumber(r.violations)}</td>
+                <td className="num muted col-opt">{took(r)}</td>
+                <td className="num muted"><span data-tip={fmtDateTime(r.started_at)}>{fmtRelative(r.started_at)}</span></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }

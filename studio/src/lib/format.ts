@@ -48,8 +48,7 @@ export function fmtValue(v: unknown): string {
 export function fmtDateTime(ms: number | null): string {
   if (ms === null) return '—';
   const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 export function fmtRelative(ms: number | null, now = Date.now()): string {

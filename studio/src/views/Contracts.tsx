@@ -1,24 +1,26 @@
 /* Contract registry and editor.
  *
- * Left: every contract in the workspace with its compile health. Middle: a YAML editor that
- * compiles on the host as you type (the host compiler is the single source of diagnostics) with
- * line-anchored errors and warnings. Right: what the contract means: byte layouts of every
- * message and reply, the protocol state machine and the KCT the agent receives.
+ * The side list has every contract in the workspace. A contract opens on what it means: the byte
+ * layout of every message and reply, then the legal order of messages. Edit is a YAML editor that
+ * compiles on the host as you type (the host compiler is the single source of diagnostics), with
+ * the messages beside it. Compiled is the KCT the agent receives.
  * AI drafting (optional) produces a starting point that still has to compile and be saved by a
  * person. */
 import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent,
 } from 'react';
 import {
-  AlertTriangle, CheckCircle2, CircleAlert, FileCode2, Plus, RotateCcw, Save, Search, Sparkles,
+  AlertTriangle, ArrowDownToLine, CheckCircle2, CircleAlert, FileText, Pencil, RotateCcw, Save, Sparkles, Zap,
 } from 'lucide-react';
 import { errorMessage, getApi } from '../api';
 import { useApi, useDebounced, useHotkeys } from '../lib/hooks';
 import { useApp } from '../lib/appContext';
 import { href, navigate } from '../lib/router';
-import { fmtHex16, fmtUs } from '../lib/format';
+import { fmtUs, plural } from '../lib/format';
+import { GLOSSARY } from '../lib/words';
 import { tokenizeYamlLine } from '../lib/yamlHighlight';
-import { AiBadge, AiOffNotice, CodeBlock, Dialog, EmptyState, ErrorState, LoadingRows, useToast } from '../components/ui';
+import { AiBadge, AiOffNotice, CodeBlock, Dialog, EmptyState, ErrorState, LoadingRows, Menu, useToast } from '../components/ui';
+import { Fact, HeadCard, PageTitle, SideTree, type SubPage } from '../components/kit';
 import { ByteLayout } from '../viz/ByteLayout';
 import { StateMachine } from '../viz/StateMachine';
 import type { AiDraft, CompileResult, ContractModel, Diagnostic } from '../types';
@@ -50,7 +52,6 @@ export function ContractsPage({ id }: { id?: string }) {
   const [query, setQuery] = useState('');
   const [newDraft, setNewDraft] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
-  const { status } = useApp();
 
   useEffect(() => {
     if (!id && newDraft === null && list.data?.length) navigate({ name: 'contracts', id: list.data[0].id }, true);
@@ -65,67 +66,41 @@ export function ContractsPage({ id }: { id?: string }) {
     return !q || c.id.includes(q) || c.service.toLowerCase().includes(q);
   });
 
+  const startNew = () => { setNewDraft(NEW_TEMPLATE); navigate({ name: 'contracts' }, true); };
   return (
-    <div className="page-full">
-      <div className="split">
-        <section className="panel list-panel" aria-label="Contract list">
-          <div className="panel-head">
-            <div className="input-icon grow">
-              <Search size={13} />
-              <input className="input" placeholder="Filter contracts" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Filter contracts" />
-            </div>
-          </div>
-          <div className="row" style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', gap: 6 }}>
-            <button className="btn btn-sm grow" onClick={() => { setNewDraft(NEW_TEMPLATE); navigate({ name: 'contracts' }, true); }}>
-              <Plus size={13} /> New
-            </button>
-            <button className="btn btn-sm btn-ai grow" onClick={() => setAiOpen(true)}
-              title={status?.ai_enabled ? `Draft with ${status.ai_model ?? 'AI'} (Ctrl+I)` : 'AI assist is off: click to see how to enable it (Ctrl+I)'}>
-              <Sparkles size={13} /> Draft with AI
-            </button>
-          </div>
-          <div className="list-scroll" role="listbox" aria-label="Contracts">
+    <div className="page page-fill">
+      <SideTree query={query} onQuery={setQuery} placeholder="Search..." empty={list.data ? 'No contracts yet.' : 'Loading…'}
+        groups={[{ title: 'Contracts', nodes: [
+          ...(newDraft !== null ? [{ key: '__new', label: 'New contract', tone: 'amber' as const, current: true, href: '#/contracts', tip: 'Not saved yet' }] : []),
+          ...filtered.map((c) => {
+            const errors = c.diagnostics.filter((d) => d.level === 'error').length;
+            return {
+              key: c.id, label: c.id, tone: errors ? 'red' as const : c.diagnostics.length ? 'amber' as const : 'green' as const,
+              current: c.id === id && newDraft === null, href: href({ name: 'contracts', id: c.id }),
+              tip: errors ? plural(errors, 'error') : c.diagnostics.length ? plural(c.diagnostics.length, 'warning') : plural(c.messages, 'message'),
+            };
+          }),
+        ] }]}
+        action={{ label: 'New contract', onClick: startNew }} />
+      {newDraft !== null ? (
+        <ContractWork key="__new" initialYaml={newDraft} onDraft={() => setAiOpen(true)} onSaved={(savedId) => { list.reload(); navigate({ name: 'contracts', id: savedId }); }} />
+      ) : id ? (
+        <ContractLoader key={id} id={id} onDraft={() => setAiOpen(true)} onSaved={() => list.reload()} />
+      ) : (
+        <>
+          <PageTitle title="Contracts" />
+          <section className="card">
             {list.status === 'error' && !list.data ? <ErrorState message={list.error!} onRetry={list.reload} />
-              : !list.data ? <LoadingRows rows={4} />
-              : list.data.length === 0 && newDraft === null ? (
-                <EmptyState icon={<FileCode2 size={18} />} title="No contracts yet">Create one, or draft one from a C header with AI.</EmptyState>
-              ) : (
-                <>
-                  {newDraft !== null && (
-                    <div className="list-item" role="option" aria-selected>
-                      <span className="li-title"><Plus size={13} /> unsaved contract</span>
-                      <span className="li-sub">save to add it to contracts/</span>
-                    </div>
-                  )}
-                  {filtered.map((c) => {
-                    const errors = c.diagnostics.filter((d) => d.level === 'error').length;
-                    const warnings = c.diagnostics.length - errors;
-                    return (
-                      <a key={c.id} className="list-item" role="option" aria-selected={c.id === id && newDraft === null}
-                        href={href({ name: 'contracts', id: c.id })} style={{ color: 'inherit', textDecoration: 'none' }}>
-                        <span className="li-title">
-                          {errors ? <CircleAlert size={13} color="var(--fail)" aria-label="errors" />
-                            : warnings ? <AlertTriangle size={13} color="var(--warn)" aria-label="warnings" />
-                            : <CheckCircle2 size={13} color="var(--pass)" aria-label="compiles" />}
-                          <span className="ellipsis">{c.id}</span>
-                        </span>
-                        <span className="li-sub">{c.service} · {c.messages} msg</span>
-                      </a>
-                    );
-                  })}
-                </>
-              )}
-          </div>
-        </section>
-
-        {newDraft !== null ? (
-          <ContractWork key="__new" initialYaml={newDraft} onSaved={(savedId) => { list.reload(); navigate({ name: 'contracts', id: savedId }); }} />
-        ) : id ? (
-          <ContractLoader key={id} id={id} onSaved={() => list.reload()} />
-        ) : (
-          <section className="panel" style={{ display: 'grid', placeItems: 'center' }}><EmptyState title="Select a contract" /></section>
-        )}
-      </div>
+              : !list.data ? <LoadingRows rows={6} />
+                : (
+                  <EmptyState icon={<FileText size={18} />} title="No contracts yet"
+                    action={<div className="row"><button className="btn btn-primary" onClick={startNew}>New contract</button><button className="btn" onClick={() => setAiOpen(true)}><Sparkles size={15} /> Draft with AI</button></div>}>
+                    {GLOSSARY.contract}
+                  </EmptyState>
+                )}
+          </section>
+        </>
+      )}
       {aiOpen && (
         <AiDraftDialog onClose={() => setAiOpen(false)} onUse={(yaml) => {
           setAiOpen(false);
@@ -137,21 +112,24 @@ export function ContractsPage({ id }: { id?: string }) {
   );
 }
 
-function ContractLoader({ id, onSaved }: { id: string; onSaved: () => void }) {
+function ContractLoader({ id, onSaved, onDraft }: { id: string; onSaved: () => void; onDraft: () => void }) {
   const detail = useApi((api) => api.contract(id), [id]);
   if (detail.status === 'error' && !detail.data) {
-    return <section className="panel"><ErrorState title={`Contract ${id} could not be loaded`} message={detail.error!} onRetry={detail.reload} /></section>;
+    return <section className="card"><ErrorState title={`Contract ${id} could not be loaded`} message={detail.error!} onRetry={detail.reload} /></section>;
   }
-  if (!detail.data) return <section className="panel"><LoadingRows rows={10} /></section>;
-  return <ContractWork id={id} initialYaml={detail.data.yaml}
+  if (!detail.data) return <><PageTitle title={id} /><section className="card"><LoadingRows rows={10} /></section></>;
+  return <ContractWork id={id} onDraft={onDraft} initialYaml={detail.data.yaml}
     initialResult={{ ok: !detail.data.diagnostics.some((d) => d.level === 'error'), kct: detail.data.kct, model: detail.data.model, diagnostics: detail.data.diagnostics }}
     onSaved={() => { detail.reload(); onSaved(); }} />;
 }
 
 // ------------------------------------------------------------------ editor + views
 
-function ContractWork({ id, initialYaml, initialResult, onSaved }: {
+type Tab = 'messages' | 'order' | 'edit' | 'compiled';
+
+function ContractWork({ id, initialYaml, initialResult, onSaved, onDraft }: {
   id?: string;
+  onDraft: () => void;
   initialYaml: string;
   initialResult?: CompileResult;
   onSaved: (id: string) => void;
@@ -162,7 +140,7 @@ function ContractWork({ id, initialYaml, initialResult, onSaved }: {
   const [compiling, setCompiling] = useState(false);
   const [saving, setSaving] = useState(false);
   const [compileError, setCompileError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'layout' | 'protocol' | 'kct'>('layout');
+  const [tab, setTab] = useState<Tab>(id ? 'messages' : 'edit');
   const editorRef = useRef<EditorHandle>(null);
   const toast = useToast();
   const debounced = useDebounced(text, 350);
@@ -212,85 +190,87 @@ function ContractWork({ id, initialYaml, initialResult, onSaved }: {
 
   useHotkeys({ 'mod+s': () => void save() });
 
-  return (
-    <div className="contract-work">
-      <section className="panel editor-panel" aria-label="Contract YAML editor">
-        <div className="panel-head">
-          <FileCode2 size={15} style={{ color: 'var(--text-3)' }} />
-          <h2 className="panel-title mono" style={{ textTransform: 'none', letterSpacing: 0 }}>{id ?? model?.id ?? 'new contract'}</h2>
-          {dirty && <span className="badge badge-warn">modified</span>}
-          <span className="spacer" />
-          <button className="btn btn-sm btn-ghost" onClick={() => setText(saved)} disabled={!dirty} title="Discard changes">
-            <RotateCcw size={13} /> Revert
-          </button>
-          <button className="btn btn-sm btn-primary" onClick={save} disabled={!targetId || saving || (!dirty && id !== undefined)}
-            title={targetId ? 'Save (Ctrl+S)' : 'The YAML needs a valid contract id first'}>
-            {saving ? <span className="spinner" /> : <Save size={13} />} Save
-          </button>
-        </div>
-        <Editor ref={editorRef} text={text} onChange={setText} diagnostics={diagnostics} />
-        {diagnostics.length > 0 && (
-          <div className="diag-list" role="list" aria-label="Diagnostics">
-            {diagnostics.map((d, i) => (
-              <button key={i} role="listitem" className={`diag ${d.level}`} onClick={() => d.line && editorRef.current?.gotoLine(d.line)}>
-                {d.level === 'error' ? <CircleAlert size={14} /> : <AlertTriangle size={14} />}
-                <span className="ln">{d.line ? `line ${d.line}` : '—'}</span>
-                <span>{d.message}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="editor-status">
-          {compiling ? <span className="row" style={{ gap: 6 }}><span className="spinner" /> compiling on host…</span>
-            : compileError ? <span className="bad"><CircleAlert size={13} /> {compileError}</span>
-            : errors.length ? <span className="bad"><CircleAlert size={13} /> {errors.length} error{errors.length === 1 ? '' : 's'}</span>
-            : <span className="ok"><CheckCircle2 size={13} /> compiles to KCT v1</span>}
-          {warnings.length > 0 && <span style={{ color: 'var(--warn)' }}>{warnings.length} warning{warnings.length === 1 ? '' : 's'}</span>}
-          <span className="grow" />
-          <span className="mono">{text.split('\n').length} lines</span>
-          <span><span className="kbd">Ctrl</span> <span className="kbd">S</span> save</span>
-        </div>
-      </section>
+  const nav: SubPage[] = [
+    { key: 'messages', label: 'Messages', tip: 'What each message and reply contains' },
+    { key: 'order', label: 'Order', tip: 'In which order messages may arrive' },
+    { key: 'edit', label: 'Edit', tip: 'Change the contract file' },
+    { key: 'compiled', label: 'Compiled', tip: GLOSSARY.kct },
+  ];
+  const deadline = model?.messages.map((m) => m.reply_within_us).filter((u): u is number => typeof u === 'number').sort((x, y) => x - y)[0];
+  const nothing = <section className="card"><EmptyState icon={<CircleAlert size={18} />} title="Nothing to show yet" action={<button className="btn" onClick={() => setTab('edit')}>Open the file</button>}>Fix the errors in the file first.</EmptyState></section>;
 
-      <section className="panel view-panel" aria-label="Contract views">
-        <div className="tabs" role="tablist">
-          <button className="tab" role="tab" aria-selected={tab === 'layout'} onClick={() => setTab('layout')}>
-            Layout <span className="count">{model ? model.messages.length + model.replies.length : 0}</span>
-          </button>
-          <button className="tab" role="tab" aria-selected={tab === 'protocol'} onClick={() => setTab('protocol')}>Protocol</button>
-          <button className="tab" role="tab" aria-selected={tab === 'kct'} onClick={() => setTab('kct')}>KCT</button>
+  return (
+    <>
+      <PageTitle title={id ?? model?.id ?? 'New contract'} nav={nav} value={tab} onNav={(t) => setTab(t as Tab)} />
+      <HeadCard title={model?.service ?? 'Contract'}
+        icon={errors.length ? <span className="verdict bad"><CircleAlert size={15} /> {plural(errors.length, 'error')}</span>
+          : warnings.length ? <span className="verdict warn"><AlertTriangle size={15} /> {plural(warnings.length, 'warning')}</span>
+            : <span className="verdict good"><CheckCircle2 size={15} /> Valid</span>}
+        tools={<Menu items={[
+          { label: 'Draft another with AI', hint: 'From a description or a C header', icon: <Sparkles size={17} />, onSelect: onDraft },
+          { label: 'Undo all changes', hint: 'Back to the saved file', icon: <RotateCcw size={17} />, disabled: !dirty, onSelect: () => setText(saved) },
+        ]} />}
+        facts={model && <>
+          <Fact icon={<FileText size={16} />}>{plural(model.messages.length, 'message')}</Fact>
+          {deadline !== undefined && <Fact icon={<ArrowDownToLine size={16} />} tip={GLOSSARY.deadline}>shortest deadline {fmtUs(deadline)}</Fact>}
+          {model.pulses.length > 0 && <Fact icon={<Zap size={16} />} tip="A QNX pulse is a tiny message that expects no reply, often used as a timer tick.">{plural(model.pulses.length, 'pulse')}</Fact>}
+        </>}
+        actions={tab === 'edit' || dirty ? (
+          <button className="btn btn-primary" onClick={save} disabled={!targetId || saving || (!dirty && id !== undefined)}
+            data-tip={targetId ? 'Save' : 'The file needs a valid contract name first'} data-tip-key={targetId ? 'Ctrl S' : undefined}>
+            {saving ? <span className="spinner" /> : <Save size={15} />} Save</button>
+        ) : <button className="btn btn-primary" onClick={() => setTab('edit')}><Pencil size={14} /> Edit</button>}>
+        {model?.description || GLOSSARY.contract}
+      </HeadCard>
+
+      {tab === 'edit' ? (
+        <div className="contract-work">
+          <section className="card editor-panel" aria-label="Contract file">
+            <Editor ref={editorRef} text={text} onChange={setText} diagnostics={diagnostics} />
+            {diagnostics.length > 0 && (
+              <div className="diag-list" role="list" aria-label="Problems in the file">
+                {diagnostics.map((d, i) => (
+                  <button key={i} role="listitem" className={`diag ${d.level}`} onClick={() => d.line && editorRef.current?.gotoLine(d.line)}>
+                    {d.level === 'error' ? <CircleAlert size={15} /> : <AlertTriangle size={15} />}
+                    <span className="ln">{d.line ? `Line ${d.line}` : '—'}</span>
+                    <span>{d.message}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="editor-status">
+              {compiling ? <span className="row"><span className="spinner" /> Checking…</span>
+                : compileError ? <span className="bad"><CircleAlert size={14} /> {compileError}</span>
+                  : errors.length ? <span className="bad"><CircleAlert size={14} /> {plural(errors.length, 'error')}</span>
+                    : <span className="ok"><CheckCircle2 size={14} /> No errors</span>}
+              <span className="grow" />
+              <span>{dirty ? 'Not saved' : 'Saved'}</span>
+            </div>
+          </section>
+          <div className="edit-preview">{model ? <MessageCards model={model} /> : nothing}</div>
         </div>
-        <div className="view-scroll">
-          {!model ? (
-            <EmptyState icon={<CircleAlert size={18} />} title="Nothing to show yet">Fix the compile errors to see the layouts.</EmptyState>
-          ) : tab === 'layout' ? <LayoutTab model={model} />
-            : tab === 'protocol' ? <ProtocolTab model={model} />
-            : result?.kct ? <CodeBlock text={result.kct} lang="kct" />
-            : <div className="muted">KCT is produced once the contract compiles without errors.</div>}
-        </div>
-      </section>
-    </div>
+      ) : !model ? nothing
+        : tab === 'messages' ? <div className="layouts"><MessageCards model={model} /></div>
+          : tab === 'order' ? <section className="card pad stack"><ProtocolTab model={model} /></section>
+            : <section className="card pad">{result?.kct ? <CodeBlock text={result.kct} lang="kct" /> : <p className="muted">The compiled form appears once the file has no errors.</p>}</section>}
+    </>
   );
 }
 
-function LayoutTab({ model }: { model: ContractModel }) {
+function MessageCards({ model }: { model: ContractModel }) {
   return (
     <>
-      <div className="stack" style={{ gap: 4 }}>
-        <div className="mono strong">{model.service}</div>
-        {model.description && <div className="muted">{model.description}</div>}
-      </div>
       {model.messages.map((m) => <ByteLayout key={m.id} spec={m} kind="msg" />)}
       {model.replies.map((r) => <ByteLayout key={r.id} spec={r} kind="reply" />)}
       {model.pulses.length > 0 && (
-        <div className="layout-card">
-          <div className="layout-head"><span className="id">Pulses</span></div>
+        <div className="card layout-card">
+          <div className="layout-head"><h3>Pulses</h3></div>
           <table className="table">
-            <thead><tr><th>Id</th><th className="num">Code</th><th className="num">Period</th><th className="num">Jitter</th></tr></thead>
+            <thead><tr><th>Name</th><th className="num">Code</th><th className="num">Every</th><th className="num">Tolerance</th></tr></thead>
             <tbody>
               {model.pulses.map((p) => (
                 <tr key={p.id}>
-                  <td className="mono strong">{p.id}</td>
+                  <td className="strong">{p.id}</td>
                   <td className="num">{p.code}</td>
                   <td className="num">{p.period_us ? fmtUs(p.period_us) : '—'}</td>
                   <td className="num">{p.jitter_us ? `± ${fmtUs(p.jitter_us)}` : '—'}</td>
@@ -300,9 +280,6 @@ function LayoutTab({ model }: { model: ContractModel }) {
           </table>
         </div>
       )}
-      <div className="muted" style={{ fontSize: 11.5 }}>
-        Types: {model.messages.map((m) => `${m.id} ${fmtHex16(m.type)}`).concat(model.replies.map((r) => `${r.id} ${fmtHex16(r.type)}`)).join(' · ')}
-      </div>
     </>
   );
 }
@@ -310,9 +287,8 @@ function LayoutTab({ model }: { model: ContractModel }) {
 function ProtocolTab({ model }: { model: ContractModel }) {
   if (!model.protocol) {
     return (
-      <EmptyState title="No protocol declared">
-        Without a <code>protocol:</code> section any message order is legal. Add <code>initial</code> and
-        <code> transitions</code> to have Trace flag out-of-order messages as <code>protocol.order</code>.
+      <EmptyState title="Any order is allowed">
+        Add a protocol section to the file, and Trace will report messages that arrive out of order.
       </EmptyState>
     );
   }
@@ -320,10 +296,10 @@ function ProtocolTab({ model }: { model: ContractModel }) {
     <>
       <div className="sm-wrap"><StateMachine protocol={model.protocol} messages={model.messages.map((m) => m.id)} /></div>
       <table className="table">
-        <thead><tr><th>From</th><th>On message</th><th>To</th></tr></thead>
+        <thead><tr><th>From state</th><th>When this message arrives</th><th>To state</th></tr></thead>
         <tbody>
           {model.protocol.transitions.map((t, i) => (
-            <tr key={i}><td className="mono">{t.from}</td><td className="mono strong">{t.on}</td><td className="mono">{t.to}</td></tr>
+            <tr key={i}><td>{t.from}</td><td className="strong">{t.on}</td><td>{t.to}</td></tr>
           ))}
         </tbody>
       </table>

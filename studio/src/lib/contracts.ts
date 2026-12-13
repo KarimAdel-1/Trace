@@ -11,10 +11,10 @@ export interface ConstraintBadge {
 
 export function constraintLabels(f: ContractField): string[] {
   const out: string[] = [];
-  if (f.eq !== null && f.eq !== undefined) out.push(`= ${fmtValue(f.eq)}`);
-  if (f.range) out.push(`[${fmtValue(f.range[0])} … ${fmtValue(f.range[1])}]`);
-  if (f.oneof && f.oneof.length) out.push(`∈ {${f.oneof.map(fmtValue).join(', ')}}`);
-  if (f.monotonic) out.push('monotonic ↑');
+  if (f.eq !== null && f.eq !== undefined) out.push(`always ${fmtValue(f.eq)}`);
+  if (f.range) out.push(`${fmtValue(f.range[0])} to ${fmtValue(f.range[1])}`);
+  if (f.oneof && f.oneof.length) out.push(f.oneof.map(fmtValue).join(' or '));
+  if (f.monotonic) out.push('only goes up');
   return out;
 }
 
@@ -23,22 +23,22 @@ export function checkField(f: ContractField, value: unknown): ConstraintBadge[] 
   const badges: ConstraintBadge[] = [];
   const known = v !== null && !Number.isNaN(v);
   if (f.eq !== null && f.eq !== undefined) {
-    badges.push({ label: `= ${fmtValue(f.eq)}`, ok: known ? approxEq(v as number, f.eq) : null });
+    badges.push({ label: `always ${fmtValue(f.eq)}`, ok: known ? approxEq(v as number, f.eq) : null });
   }
   if (f.range) {
     badges.push({
-      label: `[${fmtValue(f.range[0])} … ${fmtValue(f.range[1])}]`,
+      label: `${fmtValue(f.range[0])} to ${fmtValue(f.range[1])}`,
       ok: known ? (v as number) >= f.range[0] - 1e-6 && (v as number) <= f.range[1] + 1e-6 : null,
     });
   }
   if (f.oneof && f.oneof.length) {
     badges.push({
-      label: `∈ {${f.oneof.map(fmtValue).join(', ')}}`,
+      label: f.oneof.map(fmtValue).join(' or '),
       ok: known ? f.oneof.some((o) => approxEq(v as number, o)) : null,
     });
   }
   // monotonic needs history; the engine reports it as a violation when broken.
-  if (f.monotonic) badges.push({ label: 'monotonic ↑', ok: null });
+  if (f.monotonic) badges.push({ label: 'only goes up', ok: null });
   return badges;
 }
 

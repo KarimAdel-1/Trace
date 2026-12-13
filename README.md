@@ -270,7 +270,7 @@ root. Design details are in the [AI notes](host/trace_qnx/ai/README.md).
 ## Tests
 
 ```sh
-cd host && python -m pytest -q             # 438 tests
+cd host && python -m pytest -q             # 439 tests
 sh target/engine/host_test.sh              # C engine: strict warnings, UBSan, fuzzing
 sh .github/scripts/target_checks.sh        # QNX sources and agent unit tests, no SDP needed
 cd studio && npm ci && npm run build       # type-check and build Studio
@@ -307,7 +307,8 @@ traffic to the C engine and to the simulator and requires the same result from b
 
 ## Contributing and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache 2.0](LICENSE). Built for the QNX Global
+See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache 2.0](LICENSE). Studio's typeface, Manrope, is under the
+[SIL Open Font License](studio/src/manrope-LICENSE.txt). Built for the QNX Global
 Hackathon, category Developer Tooling & Host Tools.
 
 QNX, Momentics and Neutrino are trademarks of BlackBerry Limited. Trace is an independent project, not

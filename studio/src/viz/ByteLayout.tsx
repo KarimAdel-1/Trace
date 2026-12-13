@@ -4,6 +4,8 @@ import type { ContractField, ContractMessage, ContractReply } from '../types';
 import { constraintLabels } from '../lib/contracts';
 import { fieldSize } from '../lib/hex';
 import { fmtHex16, fmtUs } from '../lib/format';
+import { GLOSSARY } from '../lib/words';
+import { KindTag } from '../components/ui';
 
 const COLS = 16;
 const VB_W = 680;
@@ -44,16 +46,17 @@ export function ByteLayout({ spec, kind }: { spec: ContractMessage | ContractRep
       const y = TOP + s.row * ROW_H + 3;
       const w = s.n * CELL - 3;
       const h = ROW_H - 8;
-      const fits = w > Math.max(label.length, sub.length) * 6.4 + 8;
+      const named = w > label.length * 6.9 + 10;
+      const fits = named && w > sub.length * 5.9 + 10;
       return (
         <g key={`${key}-${i}`}>
-          <rect x={x} y={y} width={w} height={h} rx={4} fill={fill} stroke={stroke} strokeDasharray={dashed ? '4 3' : undefined} />
-          {s.first && (fits || w > 30) && (
+          <rect x={x} y={y} width={w} height={h} rx={8} fill={fill} stroke={stroke} strokeDasharray={dashed ? '4 3' : undefined} />
+          {s.first && (named || w > 30) && (
             <>
-              <text x={x + 7} y={y + 15} fill={labelColor} fontSize={11.5} fontFamily="var(--mono)" fontWeight={600}>
-                {fits ? label : `${label.slice(0, Math.max(1, Math.floor((w - 10) / 7)))}…`}
+              <text x={x + 7} y={y + 15} fill={labelColor} fontSize={13} fontWeight={600}>
+                {named ? label : `${label.slice(0, Math.max(1, Math.floor((w - 10) / 7)))}…`}
               </text>
-              {fits && <text x={x + 7} y={y + 29} fill="var(--text-3)" fontSize={10} fontFamily="var(--mono)">{sub}</text>}
+              {fits && <text x={x + 7} y={y + 29} fill="var(--text-3)" fontSize={11.5}>{sub}</text>}
             </>
           )}
         </g>
@@ -69,32 +72,31 @@ export function ByteLayout({ spec, kind }: { spec: ContractMessage | ContractRep
   }
 
   return (
-    <div className="layout-card">
+    <div className="card layout-card">
       <div className="layout-head">
-        <span className={`kind-tag ${kind === 'msg' ? 'kind-msg' : 'kind-reply'}`}>{kind === 'msg' ? 'request' : 'reply'}</span>
-        <span className="id">{spec.id}</span>
-        <span className="meta">type {fmtHex16(spec.type)}</span>
-        <span className="meta">{spec.size_min === spec.size_max ? `${spec.size_min} B` : `${spec.size_min}–${spec.size_max} B`}</span>
-        {'reply' in spec && spec.reply && <span className="meta">→ {spec.reply}{spec.reply_within_us ? ` within ${fmtUs(spec.reply_within_us)}` : ''}</span>}
+        <KindTag kind={kind} />
+        <h3>{spec.id}</h3>
+        <span className="meta">{spec.size_min === spec.size_max ? `${spec.size_min} bytes` : `${spec.size_min} to ${spec.size_max} bytes`}</span>
+        {'reply' in spec && spec.reply && spec.reply_within_us ? <span className="chip" data-tip={GLOSSARY.deadline}>reply within {fmtUs(spec.reply_within_us)}</span> : null}
         {'min_sender_priority' in spec && spec.min_sender_priority !== null && spec.min_sender_priority !== undefined && (
-          <span className="chip">sender prio ≥ {spec.min_sender_priority}</span>
+          <span className="chip" data-tip={GLOSSARY.priority}>priority {spec.min_sender_priority} or higher</span>
         )}
       </div>
-      <svg className="layout-svg" viewBox={`0 0 ${VB_W} ${H}`} role="img" aria-label={`Byte layout of ${spec.id}, ${size} bytes, ${fields.length} fields`}>
+      <div className="layout-scroll"><svg className="layout-svg" viewBox={`0 0 ${VB_W} ${H}`} role="img" aria-label={`Byte layout of ${spec.id}, ${size} bytes, ${fields.length} fields`}>
         <defs>
           <pattern id={`pad-${spec.id}`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <line x1="0" y1="0" x2="0" y2="6" stroke="var(--border-strong)" strokeWidth="1.5" />
           </pattern>
         </defs>
         {Array.from({ length: COLS }, (_, c) => (
-          <text key={c} x={LEFT + c * CELL + CELL / 2} y={11} textAnchor="middle" fill="var(--text-4)" fontSize={9.5} fontFamily="var(--mono)">
-            {c.toString(16)}
+          <text key={c} x={LEFT + c * CELL + CELL / 2} y={11} textAnchor="middle" fill="var(--text-3)" fontSize={11}>
+            {c}
           </text>
         ))}
         {Array.from({ length: rows }, (_, r) => (
           <g key={r}>
-            <text x={LEFT - 8} y={TOP + r * ROW_H + ROW_H / 2 + 1} textAnchor="end" fill="var(--text-4)" fontSize={10} fontFamily="var(--mono)">
-              {(r * COLS).toString(16).padStart(2, '0')}
+            <text x={LEFT - 8} y={TOP + r * ROW_H + ROW_H / 2 + 1} textAnchor="end" fill="var(--text-3)" fontSize={11}>
+              {r * COLS}
             </text>
             {Array.from({ length: COLS }, (_, c) => {
               const b = r * COLS + c;
@@ -110,9 +112,9 @@ export function ByteLayout({ spec, kind }: { spec: ContractMessage | ContractRep
           const c = PALETTE[i % PALETTE.length];
           const fill = `color-mix(in srgb, ${c} 16%, transparent)`;
           const outside = f.offset + fieldSize(f.type) > size;
-          return box(f.name, f.offset, fieldSize(f.type), fill, outside ? 'var(--fail)' : c, f.name, `${f.type}${constraintLabels(f).length ? ' · ' + shortConstraint(f) : ''}`);
+          return box(f.name, f.offset, fieldSize(f.type), fill, outside ? 'var(--fail)' : c, f.name, `${f.type}${constraintLabels(f).length ? ', ' + shortConstraint(f) : ''}`);
         })}
-      </svg>
+      </svg></div>
       {fields.length > 0 && (
         <div className="layout-fields">
           {fields.map((f, i) => (
@@ -120,7 +122,7 @@ export function ByteLayout({ spec, kind }: { spec: ContractMessage | ContractRep
           ))}
         </div>
       )}
-      {size > 256 && <div className="dim" style={{ padding: '6px 12px', fontSize: 11 }}>Showing the first 256 of {size} bytes.</div>}
+      {size > 256 && <div className="muted layout-more">Showing the first 256 of {size} bytes.</div>}
     </div>
   );
 }
@@ -133,10 +135,9 @@ function FieldRow({ f, colour }: { f: ContractField; colour: string }) {
   const labels = constraintLabels(f);
   return (
     <>
-      <div><span className="dot" style={{ color: colour }} /><span className="fname">{f.name}</span></div>
-      <div className="mono muted">{f.type}</div>
-      <div className="mono muted">@{f.offset}…{f.offset + fieldSize(f.type) - 1}</div>
-      <div>{labels.length ? labels.map((l) => <span className="chip" key={l}>{l}</span>) : <span className="dim">no constraint</span>}</div>
+      <div><span className="dot" style={{ color: colour }} /><b>{f.name}</b></div>
+      <div className="muted">{f.type}</div>
+      <div>{labels.length ? labels.map((l) => <span className="chip" key={l}>{l}</span>) : <span className="muted">any value</span>}</div>
     </>
   );
 }
