@@ -43,7 +43,7 @@ MAX_BODY_BYTES = 4 * 1024 * 1024
 SSE_POLL_S = 0.05
 SSE_HEARTBEAT_S = 10.0
 SSE_WAIT_FOR_RUN_S = 15.0       # a just-started run may take a moment to appear in the store
-SSE_VERDICT_WAIT_S = 10.0       # after run_end, wait this long for the stored verdict
+SSE_VERDICT_WAIT_S = 120.0      # after run_end: fetching a 40 MB kernel trace can take a while
 
 Route = tuple[str, re.Pattern, Callable]
 
@@ -373,6 +373,9 @@ class TraceRequestHandler(BaseHTTPRequestHandler):
         run = store.get_run(run_id)
         while (run is not None and runs.is_active(run_id)
                and time.monotonic() < deadline and not self.server.shutting_down.is_set()):
+            if time.monotonic() - last_write >= SSE_HEARTBEAT_S:
+                write(": keepalive\n\n")
+                last_write = time.monotonic()
             time.sleep(SSE_POLL_S)
         run = store.get_run(run_id)
         end = {"run_id": run_id, "verdict": (run or {}).get("verdict"), "last_seq": last_seq}

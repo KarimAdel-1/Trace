@@ -1,7 +1,8 @@
 /* Live run subscription: feeds the SSE event stream of one run into a RunModel and re-renders at
  * most once per animation frame, so high event rates stay smooth. A run that already finished is
  * loaded from the store in one request instead of being replayed through the stream. When the
- * server signals the end of a live stream, the stored run (with its final verdict) is fetched once. */
+ * server signals the end of a live stream, the stored run is fetched, again if its verdict is still
+ * being worked out (the kernel trace of a run can take a while to arrive). */
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage, getApi, type TraceApi } from '../api';
 import { isRunActive, type RunDetail } from '../types';
@@ -46,6 +47,7 @@ export function useRunStream(runId: string | undefined): RunStreamState {
     setLoading(true);
     let alive = true;
     let frame = 0;
+    let retry = 0;
     let close: (() => void) | null = null;
     const model = modelRef.current;
 
@@ -66,6 +68,7 @@ export function useRunStream(runId: string | undefined): RunStreamState {
         for (const ev of d.events) model.add(ev);
         setDetail(d);
         setVersion(model.version);
+        if (d.active) retry = window.setTimeout(() => void loadFinal(), 1000);
       } catch (e) {
         if (alive) setError(errorMessage(e));
       }
@@ -126,6 +129,7 @@ export function useRunStream(runId: string | undefined): RunStreamState {
     return () => {
       alive = false;
       if (frame) cancelAnimationFrame(frame);
+      window.clearTimeout(retry);
       close?.();
     };
   }, [runId]);
