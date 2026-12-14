@@ -1,8 +1,8 @@
 # Devpost submission text
 
-Copy each section into the matching Devpost field. Before submitting, replace the
-`[[placeholder]]` (video URL), and update the verification lines if anything new
-has run on QNX by then (a Raspberry Pi 5 run, System Profiler).
+One section per Devpost field. Copy what is below each line.
+
+**Before submitting:** the repository must be public, or the images and links below will not work for judges.
 
 ---
 
@@ -10,241 +10,188 @@ has run on QNX by then (a Raspberry Pi 5 run, System Profiler).
 
 Trace
 
-## Tagline
+## Elevator pitch (limit 200 characters)
 
-It names the thread that made your QNX reply late. Then an AI proposes the fix, and has to prove it on a real QNX kernel.
+Trace finds the late message in a QNX system, names the thread that made it late, and makes AI prove its fix on a real QNX kernel.
+
+## About the project
+
+Copy everything between the two lines.
+
+---
+
+## Inspiration
+
+Cars, robots and medical devices run on QNX. Inside, many small programs work together by sending each other messages, and replies have to arrive on time.
+
+Each program can pass its own tests, and a reply can still come late when they run together. One reason is specific to QNX: a server thread **inherits the priority of the client it is serving**. A low-priority client can therefore slow down an important service, and it only shows when the whole system is under load.
+
+Then someone has to search a kernel trace with over a hundred thousand events to find the cause, and pick a new priority by experience. We wanted a tool that goes straight to the late message, explains it, and measures the fix.
+
+**An example.** Our demo is a fictional braking system made of four QNX programs. A brake command must be answered in 5 ms. This reply took 12.07 ms:
+
+![Where 12.07 ms went: cpu_hog had the CPU for 7.10 ms](https://raw.githubusercontent.com/KarimAdel-1/Trace/main/docs/assets/devpost/late-reply.png)
+
+The brake program needed only 2.21 ms. The rest was waiting:
+
+$$ t_{reply} = t_{work} + t_{wait} = 2.21 + 9.86 = 12.07 \text{ ms} > 5 \text{ ms} $$
+
+For 7.10 ms of that wait, another program had the CPU at priority 30. The brake program was ready, but it had inherited priority 10.
+
+## What it does
+
+You write down how your programs should talk, in a short file called a contract:
+
+```yaml
+- id: BRAKE_REQ
+  reply: BRAKE_ACK
+  reply_within_us: 5000      # the reply must arrive in 5 ms
+  min_sender_priority: 15    # the server inherits this priority
+```
+
+Trace then answers four questions:
+
+| Question | Command | Answer in the demo |
+|---|---|---|
+| What broke? | `trace run` | 4 of 473 brake replies were late |
+| Why? | `trace why` | `cpu_hog` had the CPU while `brake_ctrl` was waiting for it |
+| What fixes it? | `trace fix` | AI suggests a change, and Trace tests it on QNX |
+| How safe is the fix? | `trace tune` | Priorities 31 to 34 work. Both sides break |
+
+Your programs run unchanged. You can use the command line or **Trace Studio**, a web app with a live timeline.
+
+![Trace Studio names the program that had the CPU](https://raw.githubusercontent.com/KarimAdel-1/Trace/main/docs/assets/devpost/studio-why.png)
+
+**The obvious fix breaks something else.** Raising the priority to 40 fixes the brake, but then **236 radar replies miss their deadline**. `trace tune` measured the whole range instead of guessing, in 36 runs and under 3 minutes:
+
+![Priority map: only 31 to 34 meets both deadlines](https://raw.githubusercontent.com/KarimAdel-1/Trace/main/docs/assets/devpost/priority-map.png)
+
+**The AI has to prove its fix.** It can suggest a change, but it can never decide that the change passed. It must predict the result first. Then Trace runs the change on QNX, and the contracts decide. Here its first idea sounded right, and the kernel showed it was wrong. It read the new trace, and its second idea held in 3 of 3 runs.
+
+![The AI loop: suggest, check, run on QNX, contracts decide](https://raw.githubusercontent.com/KarimAdel-1/Trace/main/docs/assets/devpost/ai-loop.png)
+
+## How we built it
+
+![Architecture: contracts and tools on the PC, recording and checking on the QNX target](https://raw.githubusercontent.com/KarimAdel-1/Trace/main/docs/assets/devpost/architecture.png)
+
+- **On QNX (C, `qcc`):** a small library is preloaded into each program and records its messages into shared memory. `trace-agent` reads them and checks 16 rules.
+- **On the PC (Python):** compiles contracts, stores every run, reads the QNX kernel trace (`.kev`) and runs the AI and tuning loops.
+- **Trace Studio (React, TypeScript):** ships inside the Python package, so users do not need Node.
+- **AI (OpenAI API):** optional. Code checks every suggestion before it reaches the target.
+- **Tests:** 439 Python tests, plus C engine tests. One test gives the same traffic to the C engine and the simulator, and requires the same result.
+
+All our results come from a real QNX 8.0 kernel running in QEMU, not on a physical board. The scheduling is real QNX behaviour, but the milliseconds are emulated. Every number is in the [verification log](https://github.com/KarimAdel-1/Trace/blob/main/docs/VERIFICATION.md).
+
+## Challenges we ran into
+
+- **Measuring without changing the timing.** A proxy between programs would add its own delay. Trace records inside the program and never blocks it. It still uses some CPU, so `trace why` reports Trace's own share: 1.84 ms in the example above.
+- **Our own fix was wrong.** We had planned priority 40 as the correct answer. Trace showed on the real kernel that it breaks the radar.
+- **Results that changed with the laptop.** When Windows paused QEMU, correct runs failed. QEMU now counts instructions instead of following the PC's clock.
+- **Our demo was too easy.** The first project we did not write broke four of Trace's assumptions. All four are fixed.
+
+## Accomplishments that we're proud of
+
+- **Repeatable results on QNX.** Over 20 runs each, priority 10 failed every time, priority 40 failed every time, and priority 32 passed every time.
+- **From "late" to the cause, without reading a kernel trace by hand.** Trace has its own `.kev` reader. On one real trace, all 120,316 thread events matched the output of QNX's `traceprinter`.
+- **It works on code we did not write.** We ran an [open-source QNX robot arm controller](https://github.com/agarnung/qnx-robot-arm-control) with its programs unmodified. Its own log reports 0.19 ms per command, but its client waits 22 ms. Trace found why: the controller was waiting for the network in 601 of 606 late replies. The project documents the timeout behind that wait, and the 2 ms limit is ours, so this is a trade-off made visible and not a bug report.
+- **An AI that can say no.** For the robot arm, it answered that no priority change would help, in 5 of 5 attempts.
+- **Anyone can try it.** `trace demo` opens 46 recorded QNX runs, with no QNX installation and no API key.
+
+## What we learned
+
+- Priority inheritance makes timing a property of the whole system. A fix has to be checked against every connection it touches, not only the one that failed.
+- AI is most useful here when it has to test its ideas. A good explanation is not proof.
+- Trying a tool on someone else's code teaches you more than another demo of your own.
+
+## What's next for Trace
+
+- Run it on a Raspberry Pi 5. The code already builds for it with no warnings.
+- Let `trace fix` change more than priorities, such as work budgets and CPU affinity.
+- Follow a wait through a chain of servers, to show what the blocking server was doing.
+- Run Trace in CI against a QNX target, so a broken contract fails the build.
+
+---
+
+## Built with (18 tags)
+
+qnx, qnx-sdp-8.0, qcc, mkifs, tracelogger, qemu, c, python, sqlite, pyyaml, typescript, react, vite, openai, yaml, powershell, github-actions, zig
+
+## Image gallery (3:2, in this order)
+
+From `docs/assets/devpost/`: `thumbnail.png` (use it as the thumbnail too), `architecture.png`, `late-reply.png`, `studio-run.png`, `studio-why.png`, `studio-obvious-fix.png`, `studio-ai.png`, `ai-loop.png`, `priority-map.png`, `studio-tune.png`, `studio-robot-arm.png`
 
 ## Category
 
 Developer Tooling & Host Tools
 
-## Inspiration
+## Build and run instructions
 
-QNX systems are built from separate processes that communicate through synchronous message
-passing. In practice those processes come from different teams and arrive at different times,
-and the interface between them is a struct in a header plus assumptions nobody wrote down: legal
-message order, value ranges, reply deadlines, and the priority a client must send at.
+**QNX version:** QNX SDP 8.0 (kernel 8.0.0)
+**Target:** QEMU 11.1, x86_64, 1 virtual CPU. The code also builds for aarch64le (Raspberry Pi 5), but has not been run on hardware.
+**Toolchain:** `qcc` (GCC 12.2.0, `gcc_ntox86_64`) and `mkifs` from SDP 8.0
+**Host:** Python 3.10 or newer. The QEMU scripts below are for Windows.
 
-The last one is specific to QNX and easy to miss. A server thread that receives a message runs
-at the client's priority. That is priority inheritance, and it is usually what you want. But it
-means a low-priority client can make a high-priority service slow, and the failure shows up only
-when the whole system is integrated and loaded.
+**Fastest way to see it, with no QNX and no API key:**
 
-QNX already gives developers excellent inspection tools: Momentics, System Profiler, the VS Code
-Toolkit. They show everything the kernel did, and you look for the problem. Finding one late message among a
-hundred thousand kernel events takes time and experience, and so does choosing the new priority. We wanted a tool
-that knows what *should* happen between components, goes straight to the request that broke it, and
-measures the fix.
+```sh
+git clone https://github.com/KarimAdel-1/Trace.git
+cd Trace
+pip install -e host
+trace demo
+```
 
-## What it does
+This opens Trace Studio on 46 runs recorded on QNX 8.0. If your shell cannot find `trace`, use `python -m trace_qnx demo`.
 
-Trace answers four questions, with one command or one button each:
+**Run it live on QNX 8.0 (Windows, with SDP 8.0 and QEMU installed):**
 
-- **What broke? (`trace run`)** Trace checks every message between your unmodified processes against a contract, on
-  the target.
-- **Why? (`trace why`)** For a late reply, Trace reads the QNX kernel trace itself and names the thread that had the CPU, at
-  what priority, and where that priority came from. If the server was blocked instead, it names the process it waited for. For example: "cpu_hog had the CPU at priority 30 for
-  7.10 ms, while brake_ctrl was ready to run at priority 10. brake_ctrl runs at 10 here because it inherits the
-  priority of fusion, which sent the request."
-- **What fixes it? (`trace fix`)** An OpenAI model reads the measurements, proposes a change and predicts the result. Trace runs that change on
-  QNX, and only the contracts can accept it. If it fails, the model sees the new kernel trace and tries again.
-- **How much margin is there? (`trace tune`)** Trace runs the system at different priorities, checks every contract each time, and
-  reports the range that works. On our demo, 36 runs took under 3 minutes: 31 to 34 is safe, and both sides break.
+```powershell
+powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1 -Sdp C:\path\to\qnx
+powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1
+```
 
-Underneath:
+The first script compiles the target programs and builds a bootable QNX image. The second boots it. Then, in a second terminal:
 
-- **Contracts.** One YAML file per service describes its messages: type ids, byte layout, field
-  constraints (`eq`, `range`, `oneof`, `monotonic`), sizes, reply type and deadline, minimum
-  sender priority, pulse period and jitter, and a protocol state machine. The compiler reports
-  errors with line numbers.
-- **Observation without code changes.** A shim library is `LD_PRELOAD`ed into unmodified
-  component binaries and records every `MsgSend`, `MsgReceive`, `MsgReply` and pulse, with
-  timestamps, thread priority and payload, into shared memory.
-- **Deterministic checking.** An agent on the target feeds those records to a portable C99 engine
-  that applies 16 rules and emits violations, each citing the events that prove it.
-- **Stubs and faults.** The agent can stand in for a service that does not exist yet, replying as
-  its contract says. Scenarios can inject delays, drops, corrupted fields and duplicates.
-- **Kernel-trace correlation.** The agent runs `tracelogger` and writes scenario steps and
-  violations into the trace as user events, so the `.kev` opened in System Profiler lines up with
-  Trace's evidence.
-- **Regressions in one click.** A failing run becomes a scenario that fails while the defect is
-  present and passes once it is fixed.
-- **Trace Studio.** A local web app with a live swimlane timeline, latency-against-deadline bars,
-  a violation inspector with raw and decoded bytes, run history and an HTML evidence report.
-- **A recorded demo.** `trace demo` opens Studio on 46 real QNX runs, so anyone can explore them without QNX or an API key.
-- **More AI help, also optional.** An OpenAI model drafts contracts from requirements or C headers, and explains
-  violations from the kernel schedule Trace measured. Every claim must cite evidence events, and the citations are checked by code. The
-  AI never decides pass or fail.
+```powershell
+cd examples\brake-by-wire
+trace doctor --target 127.0.0.1:7878
+trace run priority_inversion --target 127.0.0.1:7878
+trace why latest
+trace tune priority_inversion --target 127.0.0.1:7878
+```
 
-The demo is a fictional brake-by-wire system, run on a real QNX 8.0 kernel (QEMU x86_64), in
-three acts:
+`trace run` fails on purpose: that is the defect. `trace why` names its cause, and `trace tune` finds the safe priorities.
 
-1. With `fusion` at priority 10 and a priority-30 CPU hog, `brake_ctrl` inherits priority 10, gets
-   preempted, and its acknowledgement misses the 5 ms contract deadline. Trace reports
-   `timing.reply_within` and `prio.min` with evidence (20 of 20 runs: 3 or 4 late replies per 5 s
-   run, the worst 11.1 to 14.2 ms).
-2. The obvious fix, `fusion` at priority 40, meets the brake deadline. But `brake_ctrl` now does its
-   work at 40, above radar's 35, starving fusion's radar handler: 236 radar acknowledgements
-   per run miss their 2 ms deadline (20 of 20 runs). Trace found this on the real kernel; our own plan
-   had assumed 40 was the fix. The failure moved to another interface, and only a contract on every
-   interface shows it.
-3. `trace tune` searches for the answer instead of guessing it, and recommends 32. At 32, above the hog and
-   below radar, 20 of 20 runs pass. It also reports that our contract was wrong: we had asked for 15, and 31 is needed.
+Full guide, including your own target over SSH: https://github.com/KarimAdel-1/Trace/blob/main/docs/QNX_SETUP.md
 
-**Then we gave the same problems to an AI.** Starting from act 2, the model first raised the priority of `radar` and predicted that every deadline would
-be met. The QNX kernel disagreed: 236 replies were late. The model read the new trace, saw that its change had no effect, lowered `fusion` to 34
-instead, and every contract held in 3 of 3 runs. From act 1 it found a working priority with its first experiment. Each case gave the
-same outcome in 5 of 5 attempts. The model is not told the scenario's name or description, and it can change only the priorities of our own components:
-not the contracts and not the load.
+## How the project meets the main technology requirement
 
-One result surprised us. In one run the worst reply was not caused by our CPU hog. Trace named `io-sock`'s
-`pf purge`, a thread of the QNX network stack that held the CPU for 9.24 ms at priority 21. We had not known it was there.
+Trace is a host-based tool that supports QNX 8.0 development, and its target side runs on QNX 8.0 in QEMU. The video shows it running live on QNX from 0:41 to 1:37.
 
-We also ran Trace on code we did not write: an open-source QNX robot arm controller, with its binaries unmodified. An
-OpenAI model drafted the contract from the project's C header and one sentence, and we ran that draft unedited. The controller's own log
-reports 0.19 ms per command. Its client waits 22 ms. Trace read the kernel trace and found the difference: in 601 of 606 late
-replies the controller was blocked on `io-sock`, the QNX network stack, reading telemetry before it answered. Cutting that
-timeout from 20 ms to 1 ms, which looks like the fix, still left replies at 4.3 ms. Asked to fix it, the AI refused in 5 of 5 attempts: no priority
-change would help, because the time goes to network waits, and it suggested moving the I/O out of the reply path. The project documents the timeout, and the 2 ms limit is ours.
+| QNX product or feature | What it does in Trace | Where to look |
+|---|---|---|
+| **Neutrino message passing** (`MsgSend`, `MsgReceive`, `MsgReply`, pulses) | What Trace records and checks. A preloaded library wraps these calls in unmodified programs | `target/shim/trc_shim.c`: `traced_send()`, `shim_receive()`, `before_reply()`, `shim_pulse()` |
+| **Priority inheritance and the QNX scheduler** | The cause of the defect in the demo | `target/demo/fusion.c`, `target/demo/brake_ctrl.c`. Video 1:08 to 1:20 |
+| **`tracelogger` and `TraceEvent()`** | Capture the kernel trace, and write Trace's markers into it | `target/agent/trace.c`: `trace_start()`, `trace_marker()` |
+| **Kernel trace files (`.kev`)** | Show which thread had the CPU during a late reply | `host/trace_qnx/kev.py`: `parse()`. `host/trace_qnx/why.py`: `analyze()`. Output: `docs/evidence/qnx-why-2026-12-12.txt`. Video 1:02 |
+| **`traceprinter`** | Used to check Trace's own `.kev` reader against QNX's tool | `docs/VERIFICATION.md`, "Finding the cause" |
+| **`name_attach()`** | Registers the agent, and lets it stand in for a service that does not exist yet | `target/agent/registry.c`, `target/agent/stub.c` |
+| **`posix_spawn()` with priorities** | Starts each program at the priority under test | `target/agent/spawn.c` |
+| **QNX SDP 8.0 `qcc`** | Builds the agent, the library and the demo for x86_64 and aarch64le, with 0 warnings | `target/Makefile`, `target/common.mk` |
+| **`mkifs`** | Builds the QNX image that boots straight into `trace-agent` | `target/qemu/trace-x86_64.build`, `target/qemu/build-image.ps1` |
+| **`io-sock`** | Network link between the PC and the target | `target/qemu/trace-x86_64.build` |
 
-Timings come from QEMU's software emulation, so they are not hardware numbers; the verdicts come
-from the real QNX scheduler.
+**Proof of the runs:** `docs/VERIFICATION.md` has the results, and `docs/evidence/` has one entry per run. The key result is that priority 10 failed 20 of 20 runs, priority 40 failed 20 of 20, and priority 32 passed 20 of 20.
 
-## How we built it
+## Upstream project URL, pull request URL, codelab link
 
-- **Target side (C, QNX SDP 8.0, `qcc`):** `trace-agent` (TCP control, a 1 ms SCHED_FIFO drain
-  thread, stub servers, replay, fault table, `tracelogger` control), `libtrace-shim.so` (an
-  `LD_PRELOAD` interposer for the 16 `MsgSend` variants, `MsgReceive*`, `MsgReply*`, `MsgError*`,
-  `MsgSendPulse*` and `name_*`), and a lock-free multi-producer shared-memory ring as the
-  shim/agent ABI. A static probe library covers statically linked components.
-- **Engine (portable C99):** `libtrace-engine` parses compiled contracts and checks observations.
-  No OS calls, no global state, so the same sources run in the agent and in host unit tests under
-  `-Werror` and UBSan.
-- **Host (Python 3.10+, PyYAML only):** contract and scenario compilers to compact line formats,
-  the agent protocol client, an SQLite evidence store, deterministic verdicts, regression
-  generation, standalone HTML reports, an HTTP/SSE server, and a simulator that speaks the exact
-  agent protocol.
-- **Studio (React + TypeScript + Vite):** built once and shipped inside the Python package, so
-  users need no Node.
-- **Kernel-trace analysis (Python, no SDP tools):** a reader for QNX `.kev` files, whose thread events match
-  `traceprinter`'s output exactly on a real trace. The markers Trace writes into the trace tie its clock to the
-  kernel's, which is how it finds the late request on the kernel timeline.
-- **AI (OpenAI, Responses API):** a propose, run, measure loop with a hard limit on experiments, where code checks each proposal before it
-  reaches the target. For explanations: structured JSON output, a bounded evidence pack, and a validation
-  pass that drops citations outside the pack and downgrades uncited hypotheses.
-- **Verification without hardware:** a parity test runs the same observations through the C
-  engine and the Python simulator's checker and requires identical events. CI runs 439 Python
-  tests, the engine suite, a strict syntax check of all QNX sources and the Studio build.
-- **A real QNX 8.0 target on any Windows PC:** an `mkifs` buildfile for a RAM-only QNX 8.0 boot
-  image (kernel, PCI, virtio networking via io-sock, serial shell, `tracelogger`, the agent, shim
-  and demo) that boots straight into `trace-agent`. Two PowerShell scripts build it with the SDP and
-  run it in QEMU with user-mode port forwarding: no admin rights, no WSL, no SSH.
+Leave empty. They are for other categories.
 
-## Challenges we ran into
+## Which AI tools were used
 
-- **Measuring latency without distorting it.** A proxy process would add a hop and change the
-  scheduling we were trying to observe. Interposing in the client's own address space and writing
-  to a non-blocking ring keeps the measured round trip the real one; a full ring counts lost
-  records instead of blocking the caller.
-- **Not counting a message twice.** When both client and server are observed, both see the same
-  exchange. The shim records full records on the client side and only the exact reply length on
-  the server side, and the agent pairs them.
-- **Building QNX code before having QNX.** We wrote the target code from the SDP 8.0 documentation
-  and checked it on the host against minimal stub headers, while keeping the checker itself
-  portable so most of the logic could be tested for real. With the real SDP, the `qcc` build
-  for x86_64 and aarch64le now has 0 errors and 0 warnings: we fixed the warnings it reported and
-  documented the one deliberate suppression (`-Wno-format-truncation`).
-- **Getting QNX to boot under QEMU on Windows.** `io-sock` needs `/dev/random`, which needs
-  `qcrypto` with its OpenSSL 3 provider in the image. WHPX acceleration does not work (QNX startup
-  reports no usable LAPIC timer and no system clock), so the image runs under software emulation.
-- **Results that changed with the laptop's load.** When guest time followed the PC's clock, our correct configuration
-  failed 4 of 20 runs because Windows had paused QEMU. Guest time now counts executed instructions, and the same configuration
-  passes 20 of 20.
-- **Being honest about our own cost.** Recording messages takes CPU time too. `trace why` counts Trace's own threads
-  separately: on the emulated CPU they took 1 to 2 ms of each late reply we examined.
-- **Our own fix was wrong.** The plan said fusion at priority 40 fixes the inversion. On the real
-  kernel, Trace showed it breaks the radar deadline instead. The right answer, 32, sits between the
-  hog and radar.
-- **Our demo was too easy on us.** The first third-party project broke four assumptions. Its messages start with a magic number, so the type
-  was not where Trace looked. It reuses type numbers between requests and replies. Its server was blocked rather than preempted, and
-  Trace could not say on what. And our compiler accepted a contract that the target refused. All four are fixed.
-- **Keeping AI honest.** A language model will happily cite an event that does not exist. Our
-  answer was to validate every citation in code and make the UI say "hypothesis" every time.
+- **Claude Code (Anthropic):** used during development to help write, review and test the code, the documentation and the video.
+- **OpenAI API (`gpt-6.2-sol`):** part of the product, and optional. It suggests fixes in `trace fix`, drafts contracts from C headers, and explains violations. It never decides pass or fail: every fix it suggests has to pass on QNX, and code checks the evidence it cites.
+- **Chatterbox (Resemble AI, open source):** the voice in the demo video.
 
-## Accomplishments that we're proud of
+## Video demo link
 
-- The defect in the demo is real QNX behaviour, priority inheritance, not a contrived bug, and a
-  one-line contract (`min_sender_priority: 15`) catches its cause, not only its symptom.
-- Trace goes from "this reply was late" to the thread responsible, with no one reading a kernel trace by hand. Its
-  delay and the kernel's agree within about 6 microseconds.
-- The AI can be wrong without doing harm. It has to state its prediction before the run, and Studio shows it next to what QNX measured.
-- Trace works on a QNX project we had never seen, from its C header to a root cause, with no change to its code and no hand-written contract.
-- On a real QNX 8.0 kernel, Trace caught a mistake in our own fix: raising the priority moved the
-  failure to the radar interface. Every demo scenario gives its expected verdict on QNX 8.0.
-- Pass/fail is fully deterministic and every verdict line carries the event numbers that decided
-  it.
-- The simulator and the C engine are held to the same output by a test, so simulator demos
-  exercise the same rules the target runs.
-- Trace complements QNX's own tools: its markers go into the real kernel trace (`.kev`), where
-  `traceprinter` shows them on the kernel timeline.
-- Zero-setup host install: `pip install -e host` and three commands to see the whole story.
-
-## What we learned
-
-- How QNX message passing, pulses and priority inheritance interact under load, and how much an
-  integration failure depends on scheduling rather than on any single component. A priority fix
-  has to be checked against every interface it touches, not just the one that failed.
-- That a contract format is only useful if its diagnostics are precise: line numbers, warnings
-  for the QNX `_IO_*` message range, unreachable protocol states.
-- That AI is most useful in developer tooling when it has to test its ideas. Its first answer in act 2 sounded right, and only the
-  kernel showed that it was wrong.
-
-## What's next
-
-- Run the scenario set on a Raspberry Pi 5 (the aarch64le build is already clean) to get hardware
-  latencies, not emulated ones.
-- Open the `.kev` traces in System Profiler and document the views that line up with Trace's
-  markers.
-- Let `trace fix` change more than priority: work budgets, periods and CPU affinity.
-- Follow a wait through a chain of servers: not only that a server waited for `io-sock`, but what `io-sock` was doing.
-- Contracts generated from existing resource-manager and message headers in bulk.
-- A Momentics / VS Code Toolkit integration that opens the `.kev` at the timestamp of a selected
-  violation.
-- Coverage of `MsgDeliverEvent`, `MsgRead`/`MsgWrite` and resource-manager (`_IO_*`) traffic.
-- CI on a QNX target: run regressions on every commit and fail the build on a contract violation.
-
-## Built with
-
-`c` · `qnx-sdp-8.0` · `qcc` · `mkifs` · `qnx-neutrino-message-passing` · `tracelogger` · `traceprinter` ·
-`python` · `pyyaml` · `sqlite` · `react` · `typescript` · `vite` · `openai` · `zig`
-(host-side C testing) · `qemu` · `raspberry-pi-5` · `github-actions`
-
-## Why "Developer Tooling & Host Tools"
-
-Trace is a tool for QNX developers. Its host side (CLI, Studio, evidence store, reports,
-simulator) runs on Windows, Linux and macOS and drives a small agent on the QNX target over TCP.
-It covers the integration phase: stating how components should talk, checking it, and explaining
-what broke it. It is designed to sit next to Momentics, System Profiler and the VS Code Toolkit rather than
-replace them.
-
-## Links
-
-- Repository: https://github.com/KarimAdel-1/Trace
-- Demo video (under 3 minutes): [[video URL]]
-- Setup on QNX 8.0 (zero-setup QEMU route on Windows): `docs/QNX_SETUP.md`
-- Evidence map for judges: `docs/JUDGING.md`
-
-## Honesty statement (keep in the description)
-
-Everything on the host is built and tested, and the CI workflow runs the same checks. The target
-programs build with QNX SDP 8.0 `qcc` for x86_64 and aarch64le with 0 errors and 0 warnings. On
-QNX 8.0.0 under QEMU x86_64 (1 vCPU, software emulation, instruction-counted time), every demo scenario ran with its
-expected verdict on 2026-12-12: `nominal`, `stubbed_brake`, `fault_injection` and
-`priority_fixed` pass; `priority_inversion`, `priority_overcorrected`, `clamp_bug` and
-`protocol_skip_init` fail with the expected rules; over 20 runs each, the two
-broken configurations failed every time and the fixed one passed every time. Kernel traces were captured and Trace's markers confirmed in them with
-`traceprinter`. Two unmodified programs from a third-party project
-also ran, 25 runs in all. `trace fix` was run on three cases, 5 completed attempts each, on 2026-12-13. QEMU timings are emulated, not hardware measurements. Not yet done: a Raspberry
-Pi 5 run (aarch64le is build-only), and opening a trace in the System Profiler GUI.
-Simulator output is labelled SIMULATED wherever it appears. The brake-by-wire system is fictional;
-Trace is an engineering tool and makes no safety-certification claims.
+[[video URL]]
