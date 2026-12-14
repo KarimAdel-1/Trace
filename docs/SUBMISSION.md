@@ -1,8 +1,6 @@
 # Devpost submission text
 
-One section per Devpost field. Copy what is below each line.
-
-**Before submitting:** the repository must be public, or the images and links below will not work for judges.
+The text of the Trace entry, one section per Devpost field.
 
 ---
 
@@ -15,8 +13,6 @@ Trace
 Trace finds the late message in a QNX system, names the thread that made it late, and makes AI prove its fix on a real QNX kernel.
 
 ## About the project
-
-Copy everything between the two lines.
 
 ---
 
@@ -118,7 +114,21 @@ qnx, qnx-sdp-8.0, qcc, mkifs, tracelogger, qemu, c, python, sqlite, pyyaml, type
 
 ## Image gallery (3:2, in this order)
 
-From `docs/assets/devpost/`: `thumbnail.png` (use it as the thumbnail too), `architecture.png`, `late-reply.png`, `studio-run.png`, `studio-why.png`, `studio-obvious-fix.png`, `studio-ai.png`, `ai-loop.png`, `priority-map.png`, `studio-tune.png`, `studio-robot-arm.png`
+From `docs/assets/devpost/`. The project thumbnail is `logo-light.png`.
+
+| # | File | Caption |
+|---|---|---|
+| 1 | `thumbnail.png` | Trace finds the late message in a QNX system and shows why it was late. |
+| 2 | `architecture.png` | How Trace works: your programs run unchanged, and Trace checks them on the QNX target. |
+| 3 | `late-reply.png` | A brake reply took 12.07 ms, limit 5 ms. For 7.10 ms another program had the CPU. |
+| 4 | `studio-run.png` | A live run on QNX 8.0: every message is checked as it arrives. |
+| 5 | `studio-why.png` | Another run: Trace reads the QNX kernel trace and names the program that had the CPU. |
+| 6 | `studio-obvious-fix.png` | The obvious fix, priority 40: the brake is on time, but 236 radar replies are late. |
+| 7 | `studio-ai.png` | Fix with AI: the first idea failed on QNX. The second held in 3 of 3 runs. |
+| 8 | `ai-loop.png` | The AI suggests and predicts. QNX runs it, and only the contracts decide. |
+| 9 | `priority-map.png` | 36 runs on QNX: only priorities 31 to 34 meet both deadlines. |
+| 10 | `studio-tune.png` | trace tune recommends priority 32, measured without AI. |
+| 11 | `studio-robot-arm.png` | An open-source robot arm controller, unmodified: the AI finds no priority fix. |
 
 ## Category
 
@@ -145,7 +155,8 @@ This opens Trace Studio on 46 runs recorded on QNX 8.0. If your shell cannot fin
 **Run it live on QNX 8.0 (Windows, with SDP 8.0 and QEMU installed):**
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1 -Sdp C:\path\to\qnx
+# The SDP is expected in your user folder (qnx800). If yours is elsewhere, set $env:QNX_SDP first.
+powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1
 powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1
 ```
 
@@ -184,14 +195,10 @@ Trace is a host-based tool that supports QNX 8.0 development, and its target sid
 
 ## Upstream project URL, pull request URL, codelab link
 
-Leave empty. They are for other categories.
+Not applicable to this category.
 
 ## Which AI tools were used
 
 - **Claude Code (Anthropic):** used during development to help write, review and test the code, the documentation and the video.
 - **OpenAI API (`gpt-6.2-sol`):** part of the product, and optional. It suggests fixes in `trace fix`, drafts contracts from C headers, and explains violations. It never decides pass or fail: every fix it suggests has to pass on QNX, and code checks the evidence it cites.
 - **Chatterbox (Resemble AI, open source):** the voice in the demo video.
-
-## Video demo link
-
-[[video URL]]

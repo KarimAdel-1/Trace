@@ -12,7 +12,7 @@
 #
 # Run from this directory (or `make -C target`) inside a QNX SDP environment:
 #   Linux:   source ~/qnx800/qnxsdp-env.sh
-#   Windows: C:\Users\<you>\qnx800\qnxsdp-env.bat
+#   Windows: %USERPROFILE%\qnx800\qnxsdp-env.bat
 #
 # SPDX-License-Identifier: Apache-2.0
 

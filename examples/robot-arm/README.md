@@ -41,9 +41,10 @@ Every run is listed in [`qnx-robot-arm-2026-12-12.txt`](../../docs/evidence/qnx-
 
 ## Run it yourself
 
-You need QNX SDP 8.0, QEMU, Python and Git. In a QNX SDP command prompt, from a folder of your choice:
+You need QNX SDP 8.0, QEMU, Python and Git. In a QNX SDP command prompt:
 
 ```bat
+cd %USERPROFILE%
 git clone https://github.com/agarnung/qnx-robot-arm-control
 cd qnx-robot-arm-control
 git checkout 406a317
@@ -55,8 +56,7 @@ Then, in PowerShell, from the root of the Trace repository, with `$arm` set to t
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-$env:QNX_SDP = "C:\path\to\qnx"
-$arm = "C:\path\to\qnx-robot-arm-control"
+$arm = "$env:USERPROFILE\qnx-robot-arm-control"
 $bin = "$arm\control_core\build\qnx"
 .\target\qemu\build-image.ps1 -Add "$bin\control_core.qnx","$bin\bench_client.qnx"
 .\target\qemu\run-qemu.ps1 -Headless

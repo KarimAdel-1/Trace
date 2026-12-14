@@ -51,7 +51,7 @@ test that asserts `priority_inversion` fails and `priority_fixed` passes.
 ## Optional: the same story on a real QNX 8.0 kernel
 
 Needs QNX SDP 8.0 from the QNX Software Center (free non-commercial license) in
-`C:\Users\<you>\qnx800`, and QEMU (`winget install SoftwareFreedomConservancy.QEMU`). No admin
+`%USERPROFILE%\qnx800`, and QEMU (`winget install SoftwareFreedomConservancy.QEMU`). No admin
 rights, no WSL, no SSH. Full steps: [QNX_SETUP.md, section 4](QNX_SETUP.md#4-recommended-traces-boot-image-on-qemu-for-windows).
 
 ```powershell

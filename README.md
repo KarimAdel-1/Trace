@@ -228,7 +228,8 @@ Trace ships a build file for a small QNX 8.0 image that boots in QEMU straight i
 Windows you need QNX SDP 8.0 and QEMU:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1 -Sdp C:\path\to\qnx
+# The SDP is expected in your user folder (qnx800). If yours is elsewhere, set $env:QNX_SDP first.
+powershell -ExecutionPolicy Bypass -File target\qemu\build-image.ps1
 powershell -ExecutionPolicy Bypass -File target\qemu\run-qemu.ps1
 
 # in a second terminal

@@ -103,12 +103,12 @@ guide, [Using QNX SDP with WSL2 on Windows](https://qnx.software/en/blog/2026/us
 
 1. Download and run the QNX Software Center installer for Windows from your myQNX account.
 2. In the Software Center, add an installation of **QNX SDP 8.0**. The default location is under
-   your user folder, `C:\Users\<you>\qnx800`; route Q's scripts look there unless told otherwise.
+   your user folder, `%USERPROFILE%\qnx800`; route Q's scripts look there unless told otherwise.
 3. Open **cmd.exe** (not PowerShell) and set up the environment
    ([mkqnximage reference](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/m/mkqnximage.html)):
 
    ```bat
-   cd C:\Users\<you>\qnx800
+   cd %USERPROFILE%\qnx800
    qnxsdp-env.bat
    qcc
    ```
